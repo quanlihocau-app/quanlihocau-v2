@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
+import { ModalPortal } from "@/components/ui/modal-portal";
 
 interface NotificationItem {
     id: string;
@@ -15,14 +16,23 @@ interface NotificationBellProps {
     theme?: "dark" | "light";
 }
 
+interface PanelPosition {
+    top: number;
+    right: number;
+    isMobile: boolean;
+}
+
 export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
     const [isOpen, setIsOpen] = useState(false);
     const [notifications, setNotifications] = useState<NotificationItem[]>([]);
     const [unreadCount, setUnreadCount] = useState(0);
     const [loading, setLoading] = useState(false);
+    const [position, setPosition] = useState<PanelPosition>({ top: 64, right: 12, isMobile: false });
+
+    const buttonRef = useRef<HTMLButtonElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
 
-    const fetchNotifications = async () => {
+    const fetchNotifications = useCallback(async () => {
         try {
             const res = await fetch("/api/notifications?limit=15");
             if (!res.ok) return;
@@ -32,29 +42,48 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
         } catch {
             // Ignore background fetch error
         }
-    };
+    }, []);
 
     // Initial fetch & slow poll every 60s
     useEffect(() => {
         fetchNotifications();
         const interval = setInterval(fetchNotifications, 60000);
         return () => clearInterval(interval);
+    }, [fetchNotifications]);
+
+    const updatePanelPosition = useCallback(() => {
+        if (!buttonRef.current || typeof window === "undefined") return;
+        const rect = buttonRef.current.getBoundingClientRect();
+        const isMobile = window.innerWidth < 640;
+        const top = Math.min(rect.bottom + 8, Math.max(12, window.innerHeight - 240));
+        const right = isMobile ? 12 : Math.max(12, window.innerWidth - rect.right);
+        setPosition({ top, right, isMobile });
     }, []);
 
-    // Close when clicking outside
+    // Position panel & refresh on open, close on Escape / scroll-resize
     useEffect(() => {
-        function handleClickOutside(event: MouseEvent) {
-            if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+        if (!isOpen) return;
+
+        updatePanelPosition();
+        fetchNotifications();
+
+        function handleKeyDown(event: KeyboardEvent) {
+            if (event.key === "Escape") {
                 setIsOpen(false);
             }
         }
-        if (isOpen) {
-            document.addEventListener("mousedown", handleClickOutside);
+
+        function handleResize() {
+            updatePanelPosition();
         }
+
+        document.addEventListener("keydown", handleKeyDown);
+        window.addEventListener("resize", handleResize);
         return () => {
-            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("keydown", handleKeyDown);
+            window.removeEventListener("resize", handleResize);
         };
-    }, [isOpen]);
+    }, [isOpen, updatePanelPosition, fetchNotifications]);
 
     const handleMarkAllRead = async () => {
         setLoading(true);
@@ -89,15 +118,15 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                 setUnreadCount((prev) => Math.max(0, prev - 1));
             } catch {}
         }
-        setIsOpen(false);
     };
 
     const isLight = theme === "light";
 
     return (
-        <div className="relative inline-block" ref={panelRef}>
+        <div className="relative inline-block">
             {/* Bell Icon Button */}
             <button
+                ref={buttonRef}
                 type="button"
                 onClick={() => setIsOpen((prev) => !prev)}
                 className={`relative inline-flex h-8 w-8 items-center justify-center rounded-xl border text-sm font-bold transition-all cursor-pointer active:scale-95 ${
@@ -106,6 +135,7 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                         : "border-emerald-700/50 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/80 hover:text-white hover:border-emerald-400"
                 }`}
                 aria-label="Thông báo"
+                aria-expanded={isOpen}
                 title={unreadCount > 0 ? `Có ${unreadCount} thông báo mới` : "Thông báo"}
             >
                 <span aria-hidden="true" className="text-sm">🔔</span>
@@ -118,85 +148,136 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                 )}
             </button>
 
-            {/* Notification Dropdown Panel */}
+            {/* Notification Panel rendered via Portal so header overflow-hidden NEVER clips it */}
             {isOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-24px)] rounded-2xl border border-[#E3E8E3] bg-white text-[#17201A] shadow-2xl z-50 overflow-hidden font-sans">
-                    {/* Header */}
-                    <div className="flex items-center justify-between border-b border-[#E3E8E3] bg-[#F7F9F7] px-4 py-3">
-                        <div className="flex items-center gap-2">
-                            <span className="text-base font-bold text-[#1B3B2B]">Thông báo & Cảnh báo</span>
-                            {unreadCount > 0 && (
-                                <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
-                                    {unreadCount} mới
-                                </span>
+                <ModalPortal>
+                    {/* Click-outside backdrop */}
+                    <div
+                        style={{ zIndex: 9998 }}
+                        className="fixed inset-0 bg-black/30 sm:bg-black/15"
+                        onClick={() => setIsOpen(false)}
+                        aria-hidden="true"
+                    />
+
+                    {/* Dropdown / Sheet Panel */}
+                    <div
+                        ref={panelRef}
+                        role="dialog"
+                        aria-label="Danh sách thông báo"
+                        style={
+                            position.isMobile
+                                ? {
+                                      zIndex: 9999,
+                                      top: `${position.top}px`,
+                                      left: "12px",
+                                      right: "12px",
+                                      maxHeight: `calc(100dvh - ${position.top + 16}px)`,
+                                  }
+                                : {
+                                      zIndex: 9999,
+                                      top: `${position.top}px`,
+                                      right: `${position.right}px`,
+                                      width: "24rem",
+                                      maxHeight: `calc(100dvh - ${position.top + 20}px)`,
+                                  }
+                        }
+                        className="fixed max-w-[calc(100vw-24px)] rounded-2xl border border-[#E5E7EB] bg-white text-[#111827] shadow-2xl overflow-hidden font-sans flex flex-col"
+                    >
+                        {/* Header */}
+                        <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] bg-[#F8FAF8] px-4 py-3 shrink-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-base font-bold text-[#1B3B2B] truncate">Thông báo</span>
+                                {unreadCount > 0 && (
+                                    <span className="shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-[#B91C1C]">
+                                        {unreadCount} mới
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                                {unreadCount > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={handleMarkAllRead}
+                                        disabled={loading}
+                                        className="text-xs font-semibold text-[#15803D] hover:underline cursor-pointer disabled:opacity-50 px-1.5 py-1"
+                                    >
+                                        Đã đọc hết
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setIsOpen(false)}
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] cursor-pointer"
+                                    aria-label="Đóng thông báo"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Notification List */}
+                        <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#E5E7EB] bg-white">
+                            {notifications.length === 0 ? (
+                                <div className="p-6 text-center text-sm text-[#4B5563]">
+                                    <div className="text-2xl mb-1.5">🛡️</div>
+                                    <p className="font-semibold text-[#111827]">Chưa có thông báo nào</p>
+                                    <p className="mt-1 text-xs text-[#6B7280]">
+                                        Hệ thống đang theo dõi mọi thao tác trên hồ.
+                                    </p>
+                                </div>
+                            ) : (
+                                notifications.map((notif) => {
+                                    const isWarning =
+                                        notif.title?.includes("⚠️") ||
+                                        notif.title?.includes("Cảnh báo");
+                                    return (
+                                        <div
+                                            key={notif.id}
+                                            onClick={() => handleItemClick(notif)}
+                                            className={`px-4 py-3.5 text-left transition-colors cursor-pointer hover:bg-[#F8FAF8] ${
+                                                !notif.read
+                                                    ? isWarning
+                                                        ? "bg-red-50 border-l-4 border-l-[#B91C1C]"
+                                                        : "bg-[#E8F0EC]/70 border-l-4 border-l-[#15803D]"
+                                                    : "bg-white"
+                                            }`}
+                                        >
+                                            <div className="flex items-start justify-between gap-2">
+                                                <p
+                                                    className={`text-sm font-bold leading-snug break-words ${
+                                                        isWarning ? "text-[#B91C1C]" : "text-[#111827]"
+                                                    }`}
+                                                >
+                                                    {notif.title || "Thông báo hệ thống"}
+                                                </p>
+                                                <span className="text-xs font-medium text-[#6B7280] shrink-0 mt-0.5">
+                                                    {formatTimeAgo(notif.createdAt)}
+                                                </span>
+                                            </div>
+                                            {notif.body && (
+                                                <p className="mt-1.5 text-sm text-[#374151] leading-relaxed whitespace-pre-line break-words">
+                                                    {notif.body}
+                                                </p>
+                                            )}
+                                        </div>
+                                    );
+                                })
                             )}
                         </div>
-                        {unreadCount > 0 && (
-                            <button
-                                type="button"
-                                onClick={handleMarkAllRead}
-                                disabled={loading}
-                                className="text-xs font-medium text-[#246B38] hover:underline cursor-pointer disabled:opacity-50"
+
+                        {/* Footer */}
+                        <div className="border-t border-[#E5E7EB] bg-[#F8FAF8] px-4 py-3 text-center shrink-0">
+                            <Link
+                                href="/settings/nhat-ky?risk=SUSPICIOUS"
+                                onClick={() => setIsOpen(false)}
+                                className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#1B3B2B] hover:text-[#15803D]"
                             >
-                                Đã đọc hết
-                            </button>
-                        )}
+                                <span>Xem toàn bộ Nhật ký thao tác</span>
+                                <span>→</span>
+                            </Link>
+                        </div>
                     </div>
-
-                    {/* Notification List */}
-                    <div className="max-h-80 overflow-y-auto divide-y divide-[#E3E8E3]">
-                        {notifications.length === 0 ? (
-                            <div className="p-6 text-center text-xs text-[#66716A]">
-                                <div className="text-2xl mb-1">🛡️</div>
-                                <p className="font-semibold text-[#17201A]">Chưa có thông báo nào</p>
-                                <p className="mt-0.5 text-[#8A938D]">Hệ thống bảo vệ đang theo dõi mọi thao tác trên hồ.</p>
-                            </div>
-                        ) : (
-                            notifications.map((notif) => {
-                                const isWarning = notif.title?.includes("⚠️") || notif.title?.includes("Cảnh báo");
-                                return (
-                                    <div
-                                        key={notif.id}
-                                        onClick={() => handleItemClick(notif)}
-                                        className={`p-3 text-left transition-colors cursor-pointer hover:bg-[#F0F4F0] ${
-                                            !notif.read
-                                                ? isWarning
-                                                    ? "bg-red-50/70 border-l-4 border-l-red-500"
-                                                    : "bg-emerald-50/60 border-l-4 border-l-emerald-500"
-                                                : "bg-white"
-                                        }`}
-                                    >
-                                        <div className="flex items-start justify-between gap-2">
-                                            <p className={`text-xs font-bold ${isWarning ? "text-red-700" : "text-[#1B3B2B]"}`}>
-                                                {notif.title || "Thông báo hệ thống"}
-                                            </p>
-                                            <span className="text-[10px] text-[#8A938D] shrink-0">
-                                                {formatTimeAgo(notif.createdAt)}
-                                            </span>
-                                        </div>
-                                        {notif.body && (
-                                            <p className="mt-1 text-xs text-[#404943] leading-relaxed line-clamp-2">
-                                                {notif.body}
-                                            </p>
-                                        )}
-                                    </div>
-                                );
-                            })
-                        )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="border-t border-[#E3E8E3] bg-[#F7F9F7] px-4 py-2.5 text-center">
-                        <Link
-                            href="/settings/nhat-ky?risk=SUSPICIOUS"
-                            onClick={() => setIsOpen(false)}
-                            className="text-xs font-semibold text-[#246B38] hover:text-[#1B3B2B] flex items-center justify-center gap-1"
-                        >
-                            <span>Xem toàn bộ Nhật ký thao tác</span>
-                            <span>→</span>
-                        </Link>
-                    </div>
-                </div>
+                </ModalPortal>
             )}
         </div>
     );
