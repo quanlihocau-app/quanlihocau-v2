@@ -29,6 +29,75 @@ import { RetailProduct } from "./retail-pos-form";
 import { PondTransferQr } from "@/components/payments/pond-transfer-qr";
 import { CheckInTimeSection, type CheckInTimeState } from "./check-in-time-section";
 
+function normalizeCustomerNameKey(name: string): string {
+    return name.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function normalizeSearchText(text: string): string {
+    return text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+}
+
+function normalizePhoneDigitsForMatch(raw: string): string {
+    const digits = raw.replace(/\D/g, "");
+    if (digits.startsWith("84") && digits.length >= 10) {
+        return "0" + digits.slice(2);
+    }
+    return digits;
+}
+
+function matchesCustomerQuery(customer: SelectCustomer, rawQuery: string): boolean {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) return true;
+    if (normalizeSearchText(customer.name).includes(normalizeSearchText(trimmed))) {
+        return true;
+    }
+    if (customer.phoneNormalized) {
+        const queryDigits = trimmed.replace(/\D/g, "");
+        if (queryDigits.length >= 2) {
+            const customerDigits = customer.phoneNormalized.replace(/\D/g, "");
+            const customerLocal = normalizePhoneDigitsForMatch(customer.phoneNormalized);
+            const queryLocal = normalizePhoneDigitsForMatch(trimmed);
+            if (
+                customerDigits.includes(queryDigits) ||
+                customerLocal.includes(queryDigits) ||
+                (queryLocal.length >= 2 && customerLocal.includes(queryLocal))
+            ) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+function findExactDuplicateCustomerByName(
+    customers: SelectCustomer[],
+    rawName: string,
+): SelectCustomer | undefined {
+    const key = normalizeCustomerNameKey(rawName);
+    if (key.length < 2) return undefined;
+    return customers.find((c) => normalizeCustomerNameKey(c.name) === key);
+}
+
+function findExactDuplicateCustomerByPhone(
+    customers: SelectCustomer[],
+    rawPhone: string,
+): SelectCustomer | undefined {
+    const localDigits = normalizePhoneDigitsForMatch(rawPhone);
+    if (localDigits.length < 9) return undefined;
+    return customers.find(
+        (c) =>
+            c.phoneNormalized !== null &&
+            normalizePhoneDigitsForMatch(c.phoneNormalized) === localDigits,
+    );
+}
+
 
 
 export interface SelectCustomer {
@@ -160,6 +229,9 @@ export function OpenSessionForm({
     // Tên & SĐT khách vãng lai nhanh (khi không tạo bản ghi khách hàng riêng)
     const [guestName, setGuestName] = useState("");
     const [guestPhone, setGuestPhone] = useState("");
+    const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
+    const [quickAddFocusField, setQuickAddFocusField] = useState<"name" | "phone" | null>(null);
+    const customerBoxRef = useRef<HTMLDivElement>(null);
 
     // SWR / TanStack Query Caching with LocalStorage Persistence
     useFishingSpots(initialHuts as unknown as import("@/hooks/use-fishing-catalog").FishingHut[]);
@@ -338,6 +410,20 @@ export function OpenSessionForm({
     ]);
 
     // Keep local lists in sync when server revalidates or passes updated props
+    useEffect(() => {
+        if (typeof document === "undefined") return;
+        function handleClickOutside(event: MouseEvent) {
+            if (
+                customerBoxRef.current &&
+                !customerBoxRef.current.contains(event.target as Node)
+            ) {
+                setIsCustomerDropdownOpen(false);
+                setQuickAddFocusField(null);
+            }
+        }
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
     const [prevInitialHuts, setPrevInitialHuts] = useState(initialHuts);
     if (prevInitialHuts !== initialHuts) {
         setPrevInitialHuts(initialHuts);
@@ -406,19 +492,71 @@ export function OpenSessionForm({
     );
     const selectedPackage = packageList.find((p) => p.id === selectedPackageId);
 
-    // Search filter for customers
+    // Search filter for customers (bấm vào ô hoặc gõ tên có/không dấu, SĐT 0.../+84... đều xổ xuống)
     const filteredCustomers = useMemo(() => {
-        if (!customerSearch.trim()) return [];
-        const query = customerSearch.toLowerCase().trim();
+        const query = customerSearch.trim();
+        if (!query) {
+            return isCustomerDropdownOpen ? customerList.slice(0, 6) : [];
+        }
         return customerList
-            .filter(
-                (c) =>
-                    c.name.toLowerCase().includes(query) ||
-                    (c.phoneNormalized &&
-                        c.phoneNormalized.toLowerCase().includes(query)),
-            )
-            .slice(0, 5);
+            .filter((c) => matchesCustomerQuery(c, query))
+            .slice(0, 8);
+    }, [customerList, customerSearch, isCustomerDropdownOpen]);
+
+    // Phát hiện trùng chính xác tên hoặc SĐT ngay khi nhập ở ô chính
+    const exactMainDuplicate = useMemo(() => {
+        const query = customerSearch.trim();
+        if (query.length < 2) return undefined;
+        return (
+            findExactDuplicateCustomerByName(customerList, query) ||
+            findExactDuplicateCustomerByPhone(customerList, query)
+        );
     }, [customerList, customerSearch]);
+
+    // Gợi ý khách hàng có sẵn khi bấm/nhập ở form thêm nhanh (cả ô Tên lẫn ô SĐT)
+    const quickAddFilteredCustomers = useMemo(() => {
+        if (!showQuickAddCustomer) return [];
+        const activeQuery =
+            quickAddFocusField === "phone"
+                ? newCustomerPhone.trim()
+                : quickAddFocusField === "name"
+                  ? newCustomerName.trim()
+                  : (newCustomerName.trim() || newCustomerPhone.trim());
+
+        if (!activeQuery) {
+            return quickAddFocusField ? customerList.slice(0, 5) : [];
+        }
+        return customerList
+            .filter((c) => matchesCustomerQuery(c, activeQuery))
+            .slice(0, 6);
+    }, [
+        showQuickAddCustomer,
+        quickAddFocusField,
+        newCustomerName,
+        newCustomerPhone,
+        customerList,
+    ]);
+
+    const exactQuickAddDuplicate = useMemo(() => {
+        if (!showQuickAddCustomer) return undefined;
+        return (
+            findExactDuplicateCustomerByName(customerList, newCustomerName) ||
+            findExactDuplicateCustomerByPhone(customerList, newCustomerPhone)
+        );
+    }, [showQuickAddCustomer, customerList, newCustomerName, newCustomerPhone]);
+
+    function handleSelectExistingCustomer(c: SelectCustomer) {
+        setSelectedCustomerId(c.id);
+        setCustomerSearch("");
+        setGuestName("");
+        setGuestPhone("");
+        setNewCustomerName("");
+        setNewCustomerPhone("");
+        setCustomerError("");
+        setShowQuickAddCustomer(false);
+        setIsCustomerDropdownOpen(false);
+        setQuickAddFocusField(null);
+    }
 
     function toggleHut(hutId: string) {
         setSelectedHutIds((prev) => {
@@ -623,6 +761,21 @@ export function OpenSessionForm({
             return;
         }
 
+        // Chặn tạo trùng tên hoặc trùng SĐT khách hàng đã có trong danh bạ
+        const dupByName = findExactDuplicateCustomerByName(customerList, validation.data.name);
+        const dupByPhone = validation.data.phone
+            ? findExactDuplicateCustomerByPhone(customerList, validation.data.phone)
+            : undefined;
+        const dupCustomer = dupByName || dupByPhone;
+        if (dupCustomer) {
+            setCustomerError(
+                dupByName
+                    ? `Tên khách "${dupCustomer.name}" đã có trong danh bạ. Vui lòng bấm chọn khách có sẵn bên dưới.`
+                    : `Số điện thoại này đã thuộc về khách "${dupCustomer.name}". Vui lòng bấm chọn khách có sẵn bên dưới.`,
+            );
+            return;
+        }
+
         setIsCreatingCustomer(true);
 
         try {
@@ -640,9 +793,16 @@ export function OpenSessionForm({
                 name?: string;
                 phoneNormalized?: string | null;
                 error?: string;
+                existingCustomer?: SelectCustomer;
             };
 
             if (!res.ok || !data.id) {
+                if (data.existingCustomer) {
+                    const existing = data.existingCustomer;
+                    setCustomerList((prev) =>
+                        prev.some((c) => c.id === existing.id) ? prev : [existing, ...prev],
+                    );
+                }
                 setCustomerError(data.error ?? "Không thể tạo khách hàng.");
                 setIsCreatingCustomer(false);
                 return;
@@ -693,6 +853,12 @@ export function OpenSessionForm({
         if (checkInState && !checkInState.isValid) {
             setFormError(checkInState.errorMessage || "Giờ vào không hợp lệ. Vui lòng kiểm tra lại.");
             return;
+        }
+
+        // Nếu người dùng gõ tên/SĐT trùng khớp khách có sẵn mà chưa bấm chọn -> tự động gắn vào khách có sẵn để không tạo trùng
+        if (!selectedCustomerId && exactMainDuplicate) {
+            handleSelectExistingCustomer(exactMainDuplicate);
+            toast.info(`Đã tự động chọn khách có sẵn: ${exactMainDuplicate.name}`);
         }
 
         const randomCode = Date.now().toString().slice(-6);
@@ -1264,15 +1430,18 @@ export function OpenSessionForm({
                         </button>
                     </div>
                 ) : (
-                    <div className="space-y-2">
+                    <div ref={customerBoxRef} className="space-y-2">
                         <div className="relative">
                             <Input
-                                placeholder="Nhập tên hoặc số điện thoại khách..."
+                                placeholder="Bấm chọn hoặc nhập tên / số điện thoại khách..."
                                 value={customerSearch}
+                                onFocus={() => setIsCustomerDropdownOpen(true)}
+                                onClick={() => setIsCustomerDropdownOpen(true)}
                                 onChange={(e) => {
                                     const val = e.target.value;
                                     setCustomerSearch(val);
                                     setGuestName(val);
+                                    setIsCustomerDropdownOpen(true);
                                 }}
                                 className="pr-8"
                             />
@@ -1282,6 +1451,7 @@ export function OpenSessionForm({
                                     onClick={() => {
                                         setCustomerSearch("");
                                         setGuestName("");
+                                        setIsCustomerDropdownOpen(false);
                                     }}
                                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer text-xs"
                                 >
@@ -1290,29 +1460,68 @@ export function OpenSessionForm({
                             )}
                         </div>
 
+                        {/* Cảnh báo trùng tên / SĐT ngay lập tức + nút chọn nhanh 1 chạm */}
+                        {exactMainDuplicate && (
+                            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs">
+                                <div className="min-w-0">
+                                    <p className="font-bold text-amber-900 truncate">
+                                        ⚠️ Khách &ldquo;{exactMainDuplicate.name}&rdquo; đã có sẵn
+                                    </p>
+                                    <p className="text-[11px] text-amber-700 font-mono">
+                                        {exactMainDuplicate.phoneNormalized || "Không trùng tên — bấm để chọn khách này"}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => handleSelectExistingCustomer(exactMainDuplicate)}
+                                    className="shrink-0 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#15803D] cursor-pointer active:scale-95"
+                                >
+                                    Chọn ngay
+                                </button>
+                            </div>
+                        )}
+
                         {/* Autocomplete dropdown for existing customers */}
-                        {filteredCustomers.length > 0 && (
-                            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-md">
-                                {filteredCustomers.map((c) => (
-                                    <div
-                                        key={c.id}
-                                        onClick={() => {
-                                            setSelectedCustomerId(c.id);
-                                            setCustomerSearch("");
-                                            setGuestName("");
-                                            setShowQuickAddCustomer(false);
-                                        }}
-                                        className="cursor-pointer p-2.5 text-xs hover:bg-[#F0FDF4] flex items-center justify-between transition-colors"
-                                    >
-                                        <div className="flex items-center gap-2">
-                                            <span className="text-slate-400">👤</span>
-                                            <span className="font-bold text-[#0F172A]">{c.name}</span>
-                                        </div>
-                                        <span className="text-[#16A34A] font-mono font-semibold">
-                                            {c.phoneNormalized ?? "—"}
-                                        </span>
+                        {filteredCustomers.length > 0 && !showQuickAddCustomer && (
+                            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-md max-h-56 overflow-y-auto">
+                                {!customerSearch.trim() && (
+                                    <div className="bg-slate-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500 flex items-center justify-between">
+                                        <span>Khách hàng trong danh bạ ({customerList.length})</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsCustomerDropdownOpen(false)}
+                                            className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                                        >
+                                            Đóng
+                                        </button>
                                     </div>
-                                ))}
+                                )}
+                                {filteredCustomers.map((c) => {
+                                    const isExact = exactMainDuplicate?.id === c.id;
+                                    return (
+                                        <button
+                                            key={c.id}
+                                            type="button"
+                                            onClick={() => handleSelectExistingCustomer(c)}
+                                            className={`w-full text-left cursor-pointer p-2.5 text-xs hover:bg-[#F0FDF4] flex items-center justify-between transition-colors ${
+                                                isExact ? "bg-[#F0FDF4]" : ""
+                                            }`}
+                                        >
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="text-slate-400 shrink-0">👤</span>
+                                                <span className="font-bold text-[#0F172A] truncate">{c.name}</span>
+                                                {isExact && (
+                                                    <span className="shrink-0 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10px] font-bold text-[#15803D]">
+                                                        Đã có sẵn
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <span className="text-[#16A34A] font-mono font-semibold shrink-0 ml-2">
+                                                {c.phoneNormalized ?? "—"}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         )}
 
@@ -1320,13 +1529,28 @@ export function OpenSessionForm({
                         {!showQuickAddCustomer ? (
                             <div className="flex items-center justify-between pt-0.5 px-0.5">
                                 <span className="text-[11px] text-slate-400 italic">
-                                    {customerSearch.trim() ? "Tên sẽ được ghi nhận vào vé" : "Khách lẻ tự do"}
+                                    {exactMainDuplicate
+                                        ? "Tên đã tồn tại — sẽ tự chọn khách có sẵn"
+                                        : customerSearch.trim()
+                                          ? "Tên sẽ được ghi nhận vào vé"
+                                          : "Khách lẻ tự do"}
                                 </span>
                                 <button
                                     type="button"
                                     onClick={() => {
                                         setShowQuickAddCustomer(true);
-                                        if (customerSearch.trim()) setNewCustomerName(customerSearch.trim());
+                                        setIsCustomerDropdownOpen(false);
+                                        setCustomerError("");
+                                        if (customerSearch.trim()) {
+                                            const digitsOnly = customerSearch.replace(/[\s+().-]/g, "");
+                                            if (/^\d{4,}$/.test(digitsOnly)) {
+                                                setNewCustomerPhone(customerSearch.trim());
+                                                setQuickAddFocusField("phone");
+                                            } else {
+                                                setNewCustomerName(customerSearch.trim());
+                                                setQuickAddFocusField("name");
+                                            }
+                                        }
                                     }}
                                     className="text-[11px] font-bold text-[#16A34A] hover:underline cursor-pointer inline-flex items-center gap-1"
                                 >
@@ -1340,7 +1564,11 @@ export function OpenSessionForm({
                                     <span className="text-xs font-bold text-[#16A34A]">Lưu vào danh bạ khách:</span>
                                     <button
                                         type="button"
-                                        onClick={() => setShowQuickAddCustomer(false)}
+                                        onClick={() => {
+                                            setShowQuickAddCustomer(false);
+                                            setQuickAddFocusField(null);
+                                            setCustomerError("");
+                                        }}
                                         className="text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
                                     >
                                         Đóng ✕
@@ -1351,20 +1579,84 @@ export function OpenSessionForm({
                                     <Input
                                         placeholder="Họ và tên khách *"
                                         value={newCustomerName}
-                                        onChange={(e) => setNewCustomerName(e.target.value)}
+                                        onFocus={() => setQuickAddFocusField("name")}
+                                        onClick={() => setQuickAddFocusField("name")}
+                                        onChange={(e) => {
+                                            setNewCustomerName(e.target.value);
+                                            setQuickAddFocusField("name");
+                                            setCustomerError("");
+                                        }}
                                     />
                                     <Input
                                         placeholder="Số điện thoại..."
                                         value={newCustomerPhone}
-                                        onChange={(e) => setNewCustomerPhone(e.target.value)}
+                                        onFocus={() => setQuickAddFocusField("phone")}
+                                        onClick={() => setQuickAddFocusField("phone")}
+                                        onChange={(e) => {
+                                            setNewCustomerPhone(e.target.value);
+                                            setQuickAddFocusField("phone");
+                                            setCustomerError("");
+                                        }}
                                         type="tel"
                                     />
                                 </div>
+
+                                {/* Nếu trùng tên hoặc SĐT trong form thêm nhanh -> hiện ngay khách có sẵn để chọn */}
+                                {exactQuickAddDuplicate && (
+                                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs">
+                                        <div className="min-w-0">
+                                            <p className="font-bold text-amber-900 truncate">
+                                                ⚠️ Đã có khách &ldquo;{exactQuickAddDuplicate.name}&rdquo;
+                                            </p>
+                                            <p className="text-[11px] text-amber-700 font-mono">
+                                                {exactQuickAddDuplicate.phoneNormalized || "Không thể tạo trùng tên — hãy chọn khách này"}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSelectExistingCustomer(exactQuickAddDuplicate)}
+                                            className="shrink-0 rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#15803D] cursor-pointer"
+                                        >
+                                            Chọn khách này
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Danh sách xổ xuống tự động tìm kiếm khi bấm vào Tên hoặc SĐT */}
+                                {quickAddFilteredCustomers.length > 0 && (
+                                    <div className="divide-y divide-slate-100 rounded-lg border border-emerald-200 bg-white overflow-hidden shadow-xs max-h-44 overflow-y-auto">
+                                        <div className="bg-emerald-50/70 px-2.5 py-1 text-[10px] font-bold text-emerald-800 flex items-center justify-between">
+                                            <span>Khách có sẵn tương ứng (bấm để chọn nhanh):</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setQuickAddFocusField(null)}
+                                                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                                            >
+                                                Ẩn
+                                            </button>
+                                        </div>
+                                        {quickAddFilteredCustomers.map((c) => (
+                                            <button
+                                                key={c.id}
+                                                type="button"
+                                                onClick={() => handleSelectExistingCustomer(c)}
+                                                className="w-full text-left cursor-pointer px-2.5 py-2 text-xs hover:bg-[#F0FDF4] flex items-center justify-between transition-colors"
+                                            >
+                                                <span className="font-bold text-[#0F172A] truncate">👤 {c.name}</span>
+                                                <span className="text-[#16A34A] font-mono font-semibold shrink-0 ml-2">
+                                                    {c.phoneNormalized ?? "—"}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
                                 <div className="flex justify-end gap-2 pt-1">
                                     <Button
                                         type="button"
                                         size="sm"
                                         variant="primary"
+                                        disabled={Boolean(exactQuickAddDuplicate)}
                                         isLoading={isCreatingCustomer}
                                         loadingText="Đang lưu…"
                                         onClick={handleQuickCreateCustomer}

@@ -127,6 +127,35 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: message }, { status: 400 });
         }
 
+        const cleanName = parsed.data.name.replace(/\s+/g, " ").trim();
+
+        const existingByName = await prisma.customer.findFirst({
+            where: {
+                lakeId: tenantContext.lakeId,
+                name: {
+                    equals: cleanName,
+                    mode: "insensitive",
+                },
+                deletedAt: null,
+            },
+            select: {
+                id: true,
+                name: true,
+                phoneNormalized: true,
+            },
+        });
+
+        if (existingByName) {
+            return NextResponse.json(
+                {
+                    error: `Khách hàng "${existingByName.name}" đã có trong danh bạ. Vui lòng chọn khách có sẵn.`,
+                    code: "DUPLICATE_CUSTOMER_NAME",
+                    existingCustomer: existingByName,
+                },
+                { status: 409 },
+            );
+        }
+
         if (phoneNormalized) {
             const existingCustomer = await prisma.customer.findFirst({
                 where: {
@@ -134,12 +163,19 @@ export async function POST(request: Request) {
                     phoneNormalized,
                     deletedAt: null,
                 },
+                select: {
+                    id: true,
+                    name: true,
+                    phoneNormalized: true,
+                },
             });
 
             if (existingCustomer) {
                 return NextResponse.json(
                     {
-                        error: "Số điện thoại này đã được đăng ký cho khách hàng khác tại hồ câu.",
+                        error: `Số điện thoại này đã được đăng ký cho khách "${existingCustomer.name}". Vui lòng chọn khách có sẵn.`,
+                        code: "DUPLICATE_CUSTOMER_PHONE",
+                        existingCustomer,
                     },
                     { status: 409 },
                 );
@@ -150,7 +186,7 @@ export async function POST(request: Request) {
             const customer = await prisma.customer.create({
                 data: {
                     lakeId: tenantContext.lakeId,
-                    name: parsed.data.name,
+                    name: cleanName,
                     phoneNormalized,
                 },
             });

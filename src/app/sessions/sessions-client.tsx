@@ -280,6 +280,34 @@ export function SessionsClient({
     }, []);
     const handleExtensionRequestHandled = useCallback(() => setExtensionSessionId(null), []);
 
+    // ── Tự động đồng bộ thời gian thực danh sách phiên câu mỗi 15 giây ────────
+    // Chỉ đồng bộ khi tab đang mở, có mạng và không mở hộp thoại thao tác/thanh toán
+    useEffect(() => {
+        const hasOpenModal =
+            isActionModalOpen ||
+            Boolean(settlementSessionId) ||
+            Boolean(detailSession) ||
+            Boolean(extensionSessionId);
+
+        if (!isOnline || hasOpenModal) return;
+
+        const interval = setInterval(() => {
+            if (document.visibilityState === "visible") {
+                lastSyncTimeRef.current = Date.now();
+                router.refresh();
+            }
+        }, 15_000);
+
+        return () => clearInterval(interval);
+    }, [
+        isOnline,
+        isActionModalOpen,
+        settlementSessionId,
+        detailSession,
+        extensionSessionId,
+        router,
+    ]);
+
     // ── Nạp & dọn dẹp vé mẫu dùng thử cho chủ hồ mới ─────────────────────────
     const [isSeedingSample, setIsSeedingSample] = useState(false);
     const [isClearingSample, setIsClearingSample] = useState(false);

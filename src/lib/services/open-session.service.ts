@@ -181,12 +181,21 @@ export async function openSession(
                     const customerMode = input.customer?.mode ?? (input.customerId ? "EXISTING" : "GUEST");
 
                     if (customerMode === "NEW") {
-                        if (!input.customer?.name || input.customer.name.trim().length < 2) {
+                        const cleanName = (input.customer?.name || "").replace(/\s+/g, " ").trim();
+                        if (cleanName.length < 2) {
                             throw new Error(
                                 "VALIDATION_ERROR: Tên khách hàng mới phải có ít nhất 2 ký tự.",
                             );
                         }
-                        const phone = input.customer.phone?.trim() || null;
+                        let phone: string | null = input.customer?.phone?.trim() || null;
+                        if (phone) {
+                            try {
+                                const { normalizeVietnamesePhone } = await import("@/lib/phone");
+                                phone = normalizeVietnamesePhone(phone);
+                            } catch {
+                                // Giữ nguyên nếu người dùng nhập định dạng đặc biệt
+                            }
+                        }
 
                         if (phone) {
                             const existingCust = await tx.customer.findFirst({
@@ -206,11 +215,33 @@ export async function openSession(
                             }
                         }
 
+                        // Chống trùng tên khách hàng: nếu tên đã có trong danh bạ thì tự gắn về khách có sẵn
+                        if (!resolvedCustomerId) {
+                            const existingByName = await tx.customer.findFirst({
+                                where: {
+                                    lakeId: tenantContext.lakeId,
+                                    name: {
+                                        equals: cleanName,
+                                        mode: "insensitive",
+                                    },
+                                    deletedAt: null,
+                                },
+                            });
+                            if (existingByName) {
+                                resolvedCustomerId = existingByName.id;
+                                customerRecord = {
+                                    id: existingByName.id,
+                                    name: existingByName.name,
+                                    phoneNormalized: existingByName.phoneNormalized,
+                                };
+                            }
+                        }
+
                         if (!resolvedCustomerId) {
                             const createdCustomer = await tx.customer.create({
                                 data: {
                                     lakeId: tenantContext.lakeId,
-                                    name: input.customer.name.trim(),
+                                    name: cleanName,
                                     phoneNormalized: phone,
                                 },
                             });
