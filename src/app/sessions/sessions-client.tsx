@@ -357,7 +357,11 @@ export function SessionsClient({
 
     // ── Optimistic UI Handlers (Cập nhật tức thì 0ms trước khi server phản hồi) ─
     const handleOptimisticAddProduct = useCallback(
-        (product: { id: string; name: string; priceVnd: number }, quantity: number) => {
+        (
+            product: { id: string; name: string; priceVnd: number },
+            quantity: number,
+            options?: { paidNow?: boolean; paymentMethod?: "CASH" | "BANK_TRANSFER" },
+        ) => {
             if (!selectedSession) return;
             const targetSessionId = selectedSession.id;
             setSessions((prev) =>
@@ -366,6 +370,7 @@ export function SessionsClient({
                     const inv = s.invoices[0];
                     if (!inv) return s;
 
+                    const nowIso = new Date().toISOString();
                     const newLine: SerializableInvoiceLine = {
                         id: `optimistic-${Date.now()}`,
                         productId: product.id,
@@ -374,7 +379,7 @@ export function SessionsClient({
                         unitPrice: product.priceVnd,
                         quantity,
                         totalVnd: product.priceVnd * quantity,
-                        createdAt: new Date().toISOString(),
+                        createdAt: nowIso,
                         product: {
                             id: product.id,
                             name: product.name,
@@ -383,10 +388,25 @@ export function SessionsClient({
                     };
 
                     const updatedLines = [...(inv.lines ?? []), newLine];
+                    const updatedPayments: SerializablePayment[] =
+                        options?.paidNow && newLine.totalVnd > 0
+                            ? [
+                                  ...(inv.payments ?? []),
+                                  {
+                                      id: `optimistic-pay-${Date.now()}`,
+                                      amountVnd: newLine.totalVnd,
+                                      method: options.paymentMethod ?? "CASH",
+                                      direction: "IN",
+                                      createdAt: nowIso,
+                                  },
+                              ]
+                            : (inv.payments ?? []);
+
                     const updatedInv = {
                         ...inv,
                         totalAmountVnd: inv.totalAmountVnd + newLine.totalVnd,
                         lines: updatedLines,
+                        payments: updatedPayments,
                     };
 
                     return {

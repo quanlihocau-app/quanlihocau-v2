@@ -8,6 +8,14 @@ import { Input } from "@/components/ui/input";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 
+interface ProductHistoryMovement {
+    id: string;
+    quantity: number;
+    reason: string;
+    actorName: string;
+    createdAt: string;
+}
+
 interface ProductItem {
     id: string;
     sku: string | null;
@@ -47,6 +55,11 @@ export function ProductList({ products, canManage }: ProductListProps) {
     const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
     const [editName, setEditName] = useState("");
     const [editPriceVnd, setEditPriceVnd] = useState<number | string>("");
+    const [editStockMode, setEditStockMode] = useState<"ADD" | "SET">("ADD");
+    const [editStockInput, setEditStockInput] = useState<string>("");
+    const [editStockReason, setEditStockReason] = useState("");
+    const [editHistory, setEditHistory] = useState<ProductHistoryMovement[]>([]);
+    const [isLoadingHistory, setIsLoadingHistory] = useState(false);
     const [editLoading, setEditLoading] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
 
@@ -65,13 +78,30 @@ export function ProductList({ products, canManage }: ProductListProps) {
         setEditingProduct(prod);
         setEditName(prod.name);
         setEditPriceVnd(prod.priceVnd);
+        setEditStockMode("ADD");
+        setEditStockInput("");
+        setEditStockReason("");
+        setEditHistory([]);
         setEditError(null);
+
+        // Tải lịch sử nhập/xuất & chỉnh sửa gần nhất để kiểm soát chống gian lận
+        setIsLoadingHistory(true);
+        fetch(`/api/products/${prod.id}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { movements?: ProductHistoryMovement[] } | null) => {
+                if (data?.movements) {
+                    setEditHistory(data.movements);
+                }
+            })
+            .catch(() => {})
+            .finally(() => setIsLoadingHistory(false));
     }
 
     function closeEditModal() {
         if (!editLoading) {
             setEditingProduct(null);
             setEditError(null);
+            setEditHistory([]);
         }
     }
 
@@ -104,6 +134,25 @@ export function ProductList({ products, canManage }: ProductListProps) {
             return;
         }
 
+        // Kiểm tra số lượng nhập thêm / điều chỉnh tồn kho (nếu có nhập)
+        const trimmedStock = editStockInput.trim();
+        let stockPayload:
+            | { stockMode: "ADD" | "SET"; stockQuantity: number; stockReason?: string }
+            | undefined;
+
+        if (trimmedStock !== "") {
+            const parsedStock = Number(trimmedStock);
+            if (isNaN(parsedStock) || !Number.isFinite(parsedStock)) {
+                setEditError("Số lượng tồn kho phải là số hợp lệ.");
+                return;
+            }
+            stockPayload = {
+                stockMode: editStockMode,
+                stockQuantity: parsedStock,
+                ...(editStockReason.trim() ? { stockReason: editStockReason.trim() } : {}),
+            };
+        }
+
         setEditLoading(true);
 
         try {
@@ -115,6 +164,7 @@ export function ProductList({ products, canManage }: ProductListProps) {
                 body: JSON.stringify({
                     name: editName.trim(),
                     priceVnd: numPrice,
+                    ...(stockPayload ?? {}),
                 }),
             });
 
@@ -348,7 +398,7 @@ export function ProductList({ products, canManage }: ProductListProps) {
                     className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 modal-backdrop-animate"
                     onClick={onEditBackdropClick}
                 >
-                    <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 modal-content-animate">
+                    <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl space-y-4 modal-content-animate">
                         <div className="flex items-center justify-between border-b border-[#E2DDD2] pb-3">
                             <h3 className="text-base font-bold text-[#102A43]">
                                 Chỉnh sửa sản phẩm
@@ -357,7 +407,7 @@ export function ProductList({ products, canManage }: ProductListProps) {
                                 type="button"
                                 disabled={editLoading}
                                 onClick={closeEditModal}
-                                className="text-slate-400 hover:text-slate-600"
+                                className="text-slate-400 hover:text-slate-600 cursor-pointer"
                             >
                                 ✕
                             </button>
@@ -396,6 +446,106 @@ export function ProductList({ products, canManage }: ProductListProps) {
                                 onChange={(e) => setEditPriceVnd(e.target.value)}
                             />
 
+                            {/* Nhập thêm / Điều chỉnh số lượng tồn kho (có lưu lịch sử chống gian lận) */}
+                            <div className="rounded-xl border border-[#E2DDD2] bg-[#F8F6F0]/60 p-3 space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                        Số lượng tồn kho
+                                    </label>
+                                    <span className="text-xs font-bold text-slate-700">
+                                        Hiện tại:{" "}
+                                        <span
+                                            className={`font-mono px-2 py-0.5 rounded-full ${
+                                                (editingProduct.stock ?? 0) > 0
+                                                    ? "bg-emerald-100 text-emerald-800"
+                                                    : "bg-amber-100 text-amber-800"
+                                            }`}
+                                        >
+                                            {editingProduct.stock ?? 0}
+                                        </span>
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                        type="button"
+                                        disabled={editLoading}
+                                        onClick={() => {
+                                            setEditStockMode("ADD");
+                                            setEditStockInput("");
+                                        }}
+                                        className={`min-h-9 rounded-lg border px-2 text-xs font-bold transition-colors cursor-pointer ${
+                                            editStockMode === "ADD"
+                                                ? "border-[#1B3B2B] bg-[#1B3B2B] text-white"
+                                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        ➕ Nhập thêm hàng
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={editLoading}
+                                        onClick={() => {
+                                            setEditStockMode("SET");
+                                            setEditStockInput(String(editingProduct.stock ?? 0));
+                                        }}
+                                        className={`min-h-9 rounded-lg border px-2 text-xs font-bold transition-colors cursor-pointer ${
+                                            editStockMode === "SET"
+                                                ? "border-[#1B3B2B] bg-[#1B3B2B] text-white"
+                                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        ✏️ Đặt lại tồn kho
+                                    </button>
+                                </div>
+
+                                <Input
+                                    label={
+                                        editStockMode === "ADD"
+                                            ? "Số lượng nhập thêm (bỏ trống nếu không đổi)"
+                                            : "Số lượng tồn kho thực tế mới"
+                                    }
+                                    type="number"
+                                    step="any"
+                                    placeholder={
+                                        editStockMode === "ADD"
+                                            ? "VD: 24 (nhập âm để trừ bớt)"
+                                            : "VD: 50"
+                                    }
+                                    value={editStockInput}
+                                    onChange={(e) => setEditStockInput(e.target.value)}
+                                />
+
+                                {editStockInput.trim() !== "" && !isNaN(Number(editStockInput)) && (
+                                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900 flex items-center justify-between">
+                                        <span>Tồn kho sau khi lưu:</span>
+                                        <span className="font-mono font-extrabold">
+                                            {editStockMode === "ADD"
+                                                ? (editingProduct.stock ?? 0) + Number(editStockInput)
+                                                : Number(editStockInput)}{" "}
+                                            (
+                                            {(() => {
+                                                const delta =
+                                                    editStockMode === "ADD"
+                                                        ? Number(editStockInput)
+                                                        : Number(editStockInput) - (editingProduct.stock ?? 0);
+                                                return delta > 0 ? `+${delta}` : `${delta}`;
+                                            })()}
+                                            )
+                                        </span>
+                                    </div>
+                                )}
+
+                                <Input
+                                    label="Lý do nhập / điều chỉnh (lưu vào lịch sử)"
+                                    type="text"
+                                    maxLength={200}
+                                    placeholder="VD: Nhập thêm 1 thùng mới, Kiểm kho thực tế..."
+                                    value={editStockReason}
+                                    onChange={(e) => setEditStockReason(e.target.value)}
+                                />
+                            </div>
+
                             {editError && (
                                 <InlineAlert type="error" message={editError} />
                             )}
@@ -423,6 +573,47 @@ export function ProductList({ products, canManage }: ProductListProps) {
                                 </Button>
                             </div>
                         </form>
+
+                        {/* Lịch sử thao tác & biến động tồn kho chống gian lận */}
+                        <div className="border-t border-[#E2DDD2] pt-3 space-y-2">
+                            <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                📜 Lịch sử nhập / xuất kho gần nhất
+                            </p>
+                            {isLoadingHistory ? (
+                                <p className="text-[11px] text-slate-400">Đang tải lịch sử...</p>
+                            ) : editHistory.length === 0 ? (
+                                <p className="text-[11px] text-slate-400 italic">
+                                    Chưa có lịch sử biến động tồn kho.
+                                </p>
+                            ) : (
+                                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
+                                    {editHistory.map((item) => (
+                                        <div
+                                            key={item.id}
+                                            className="px-2.5 py-2 text-[11px] space-y-0.5"
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span
+                                                    className={`font-mono font-extrabold ${
+                                                        item.quantity >= 0
+                                                            ? "text-emerald-700"
+                                                            : "text-rose-700"
+                                                    }`}
+                                                >
+                                                    {item.quantity > 0
+                                                        ? `+${item.quantity}`
+                                                        : item.quantity}
+                                                </span>
+                                                <span className="text-slate-500">
+                                                    {item.actorName} · {formatDateTime(item.createdAt)}
+                                                </span>
+                                            </div>
+                                            <p className="text-slate-700 leading-snug">{item.reason}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 </div>
             )}

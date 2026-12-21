@@ -28,11 +28,16 @@ export async function getCachedProducts(): Promise<Product[]> {
     });
 }
 
+export interface AddProductOptimisticOptions {
+    paidNow?: boolean;
+    paymentMethod?: "CASH" | "BANK_TRANSFER";
+}
+
 export interface AddProductModalProps {
     invoiceId: string;
     onClose: () => void;
     onSuccess: () => void;
-    onOptimisticAdd?: (product: Product, quantity: number) => void;
+    onOptimisticAdd?: (product: Product, quantity: number, options?: AddProductOptimisticOptions) => void;
 }
 
 export function AddProductModal({
@@ -49,6 +54,8 @@ export function AddProductModal({
     const [search, setSearch] = useState("");
     // Map productId -> quantity
     const [cart, setCart] = useState<Record<string, number>>({});
+    const [paymentStatus, setPaymentStatus] = useState<"UNPAID" | "PAID_NOW">("UNPAID");
+    const [paymentMethod, setPaymentMethod] = useState<"CASH" | "BANK_TRANSFER">("CASH");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
     const [submitSuccess, setSubmitSuccess] = useState("");
@@ -144,6 +151,7 @@ export function AddProductModal({
         setSubmitSuccess("");
 
         try {
+            const isPaidNow = paymentStatus === "PAID_NOW";
             // Sequential API call to add each selected product line
             for (const item of cartEntries) {
                 const idempotencyKey = crypto.randomUUID();
@@ -156,6 +164,8 @@ export function AddProductModal({
                     body: JSON.stringify({
                         productId: item.product.id,
                         quantity: item.quantity,
+                        paidNow: isPaidNow,
+                        ...(isPaidNow ? { paymentMethod } : {}),
                     }),
                 });
 
@@ -173,12 +183,17 @@ export function AddProductModal({
                 }
 
                 if (onOptimisticAdd) {
-                    onOptimisticAdd(item.product, item.quantity);
+                    onOptimisticAdd(item.product, item.quantity, {
+                        paidNow: isPaidNow,
+                        paymentMethod,
+                    });
                 }
             }
 
             setSubmitSuccess(
-                `Đã thêm ${totalQuantity} món (${formatPrice(totalPrice)}) vào hóa đơn thành công!`,
+                isPaidNow
+                    ? `Đã thêm ${totalQuantity} món (${formatPrice(totalPrice)}) và ghi nhận ĐÃ TRẢ (${paymentMethod === "CASH" ? "Tiền mặt" : "Chuyển khoản"})!`
+                    : `Đã thêm ${totalQuantity} món (${formatPrice(totalPrice)}) vào đơn hàng cuối ca!`,
             );
             setIsSubmitting(false);
 
@@ -421,6 +436,74 @@ export function AddProductModal({
                                     </span>
                                 ))}
                             </div>
+
+                            {/* Chọn trạng thái thanh toán: Chưa trả (cộng vào đơn cuối ca) hoặc Đã trả tiền ngay */}
+                            <div className="mt-2.5 pt-2 border-t border-[#E5E7EB] space-y-2">
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        disabled={isSubmitting}
+                                        onClick={() => setPaymentStatus("UNPAID")}
+                                        className={`min-h-11 rounded-xl border px-2.5 py-1.5 text-left transition-all cursor-pointer active:scale-[0.98] ${
+                                            paymentStatus === "UNPAID"
+                                                ? "border-amber-500 bg-amber-50 text-amber-950 ring-1 ring-amber-400/50 shadow-2xs"
+                                                : "border-[#D1D5DB] bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        <p className="text-xs font-extrabold leading-tight">🧾 Chưa trả tiền</p>
+                                        <p className="text-[10px] opacity-80 leading-tight mt-0.5">
+                                            Cộng vào đơn cuối ca
+                                        </p>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={isSubmitting}
+                                        onClick={() => setPaymentStatus("PAID_NOW")}
+                                        className={`min-h-11 rounded-xl border px-2.5 py-1.5 text-left transition-all cursor-pointer active:scale-[0.98] ${
+                                            paymentStatus === "PAID_NOW"
+                                                ? "border-[#1B3B2B] bg-[#E8F0EC] text-[#1B3B2B] ring-1 ring-[#1B3B2B]/40 shadow-2xs"
+                                                : "border-[#D1D5DB] bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        <p className="text-xs font-extrabold leading-tight">💵 Đã trả tiền ngay</p>
+                                        <p className="text-[10px] opacity-80 leading-tight mt-0.5">
+                                            Đã thu, không cộng nợ
+                                        </p>
+                                    </button>
+                                </div>
+
+                                {paymentStatus === "PAID_NOW" && (
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-[11px] font-semibold text-slate-600 shrink-0">
+                                            Hình thức:
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={isSubmitting}
+                                            onClick={() => setPaymentMethod("CASH")}
+                                            className={`flex-1 min-h-8 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                                                paymentMethod === "CASH"
+                                                    ? "border-[#1B3B2B] bg-[#1B3B2B] text-white"
+                                                    : "border-[#D1D5DB] bg-white text-slate-700 hover:bg-slate-50"
+                                            }`}
+                                        >
+                                            💵 Tiền mặt
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isSubmitting}
+                                            onClick={() => setPaymentMethod("BANK_TRANSFER")}
+                                            className={`flex-1 min-h-8 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                                                paymentMethod === "BANK_TRANSFER"
+                                                    ? "border-[#1B3B2B] bg-[#1B3B2B] text-white"
+                                                    : "border-[#D1D5DB] bg-white text-slate-700 hover:bg-slate-50"
+                                            }`}
+                                        >
+                                            🏦 Chuyển khoản
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     )}
 
@@ -447,7 +530,9 @@ export function AddProductModal({
                             className="flex-2 text-xs sm:text-sm font-bold bg-[#2C4C3B] hover:bg-[#233D2F] text-white shadow-md disabled:opacity-50"
                         >
                             {totalQuantity > 0
-                                ? `Xác nhận thêm (${totalQuantity} món • ${formatPrice(totalPrice)})`
+                                ? paymentStatus === "PAID_NOW"
+                                    ? `Đã thu ${formatPrice(totalPrice)} (${paymentMethod === "CASH" ? "TM" : "CK"})`
+                                    : `Ghi vào đơn (${totalQuantity} món • ${formatPrice(totalPrice)})`
                                 : "Chưa chọn món nào"}
                         </Button>
                     </div>

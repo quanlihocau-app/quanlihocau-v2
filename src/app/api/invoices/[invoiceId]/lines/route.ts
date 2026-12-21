@@ -3,6 +3,8 @@ import { z } from "zod";
 
 import {
     InvoiceStatus,
+    PaymentDirection,
+    PaymentMethod,
     Prisma,
     Role,
 } from "@/generated/prisma/client";
@@ -30,6 +32,8 @@ const addProductLineSchema = z
                 message: "Số lượng sản phẩm phải là số.",
             })
             .positive("Số lượng sản phẩm phải lớn hơn 0."),
+        paidNow: z.boolean().optional(),
+        paymentMethod: z.nativeEnum(PaymentMethod).optional(),
     })
     .strict();
 
@@ -45,6 +49,8 @@ interface AddLineRequestIdentity {
     invoiceId: string;
     productId: string;
     quantity: number;
+    paidNow: boolean;
+    paymentMethod: PaymentMethod | null;
 }
 
 function matchesAddLineRequest(
@@ -59,12 +65,16 @@ function matchesAddLineRequest(
         invoiceId?: unknown;
         productId?: unknown;
         quantity?: unknown;
+        paidNow?: unknown;
+        paymentMethod?: unknown;
     };
     return (
         r.operation === "invoice-product-line:add" &&
         r.invoiceId === current.invoiceId &&
         r.productId === current.productId &&
-        r.quantity === current.quantity
+        r.quantity === current.quantity &&
+        Boolean(r.paidNow) === current.paidNow &&
+        (r.paymentMethod ?? null) === current.paymentMethod
     );
 }
 
@@ -152,10 +162,16 @@ export async function POST(request: Request, { params }: RouteParams) {
         }
 
         const data = parsed.data;
+        const paidNow = Boolean(data.paidNow);
+        const resolvedPaymentMethod: PaymentMethod | null = paidNow
+            ? (data.paymentMethod ?? PaymentMethod.CASH)
+            : null;
         const currentRequestIdentity: AddLineRequestIdentity = {
             invoiceId,
             productId: data.productId,
             quantity: data.quantity,
+            paidNow,
+            paymentMethod: resolvedPaymentMethod,
         };
 
         // Check if idempotency key already processed
@@ -305,6 +321,36 @@ export async function POST(request: Request, { params }: RouteParams) {
                             },
                         });
 
+                        // Nếu khách trả tiền ngay cho món vừa gọi -> ghi nhận Payment IN luôn trong cùng transaction
+                        // để cuối ca tự động đối trừ và ghi nhận đúng vào doanh thu/chốt ca.
+                        let createdPayment: {
+                            id: string;
+                            amountVnd: number;
+                            method: PaymentMethod;
+                            direction: PaymentDirection;
+                            createdAt: Date;
+                        } | null = null;
+
+                        if (paidNow && lineTotalVnd > 0 && resolvedPaymentMethod) {
+                            createdPayment = await tx.payment.create({
+                                data: {
+                                    lakeId: tenantContext.lakeId,
+                                    invoiceId: invoice.id,
+                                    amountVnd: lineTotalVnd,
+                                    method: resolvedPaymentMethod,
+                                    direction: PaymentDirection.IN,
+                                    idempotencyKey: `line-pay-${idempotencyKey}`,
+                                },
+                                select: {
+                                    id: true,
+                                    amountVnd: true,
+                                    method: true,
+                                    direction: true,
+                                    createdAt: true,
+                                },
+                            });
+                        }
+
                         const synced = await syncInvoiceTotals(tx, invoice.id, tenantContext.lakeId);
                         const newTotalAmountVnd = synced?.totalAmountVnd ?? 0;
                         const updatedInvoice = synced ?? txInvoice;
@@ -323,6 +369,8 @@ export async function POST(request: Request, { params }: RouteParams) {
                                 lineName: product.name,
                                 quantity: data.quantity,
                                 lineTotalVnd,
+                                paidNow,
+                                paymentMethod: resolvedPaymentMethod,
                             },
                             extra: {
                                 lineId: line.id,
@@ -332,6 +380,9 @@ export async function POST(request: Request, { params }: RouteParams) {
                                 unitPrice: product.priceVnd,
                                 lineTotalVnd,
                                 newTotalAmountVnd,
+                                paidNow,
+                                paymentMethod: resolvedPaymentMethod,
+                                paymentId: createdPayment?.id ?? null,
                                 isNegativeStock,
                                 remainingStock,
                             },
@@ -342,11 +393,16 @@ export async function POST(request: Request, { params }: RouteParams) {
                         const responsePayload = {
                             message: isNegativeStock
                                 ? `Đã thêm ${data.quantity} "${product.name}" vào hóa đơn thành công (cảnh báo: tồn kho âm, còn ${remainingStock}).`
-                                : `Đã thêm ${data.quantity} "${product.name}" vào hóa đơn thành công.`,
+                                : paidNow
+                                  ? `Đã thêm ${data.quantity} "${product.name}" và ghi nhận đã thanh toán.`
+                                  : `Đã thêm ${data.quantity} "${product.name}" vào hóa đơn cuối ca.`,
                             negativeInventoryWarning: isNegativeStock,
                             warningMessage: isNegativeStock
                                 ? `Sản phẩm đã được bán nhưng tồn kho đang âm (${remainingStock}). Hãy kiểm tra và bổ sung kho.`
                                 : undefined,
+                            paidNow,
+                            paymentMethod: resolvedPaymentMethod,
+                            payment: createdPayment,
                             line: {
                                 id: line.id,
                                 productId: line.productId,
@@ -364,6 +420,8 @@ export async function POST(request: Request, { params }: RouteParams) {
                                 invoiceId,
                                 productId: product.id,
                                 quantity: data.quantity,
+                                paidNow,
+                                paymentMethod: resolvedPaymentMethod,
                             },
                             response: responsePayload,
                         };

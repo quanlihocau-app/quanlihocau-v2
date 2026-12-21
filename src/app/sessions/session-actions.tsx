@@ -54,7 +54,11 @@ export interface SessionActionsProps {
     packages?: ActionPackage[];
     fishTypes?: Array<{ id: string; name: string; pricePerKg: number }>;
     netBalance?: number;
-    onOptimisticAddProduct?: (product: Product, quantity: number) => void;
+    onOptimisticAddProduct?: (
+        product: Product,
+        quantity: number,
+        options?: { paidNow?: boolean; paymentMethod?: "CASH" | "BANK_TRANSFER" },
+    ) => void;
     onOptimisticExtend?: (result: ExtensionResult) => void;
     extensionRequested?: boolean;
     onExtensionRequestHandled?: () => void;
