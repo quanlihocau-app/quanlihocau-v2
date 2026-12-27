@@ -199,7 +199,18 @@ export async function POST(request: Request) {
                         const totalExpenseVnd = measured.totalExpenseVnd;
 
                         const openingCashVnd = previousHandover;
-                        const expectedCashVnd = expectedDrawerCash(openingCashVnd, measured.drawer.cashIn, measured.drawer.cashOut);
+                        const ownerHandoverAgg = await tx.fundTransfer.aggregate({
+                            where: {
+                                lakeId,
+                                transferredAt: { gte: startTime, lte: endTime },
+                                toAccount: { name: "Quỹ chủ hồ" },
+                            },
+                            _sum: { amountVnd: true },
+                        });
+                        const ownerHandoverVnd = ownerHandoverAgg._sum.amountVnd ?? 0;
+                        const expectedCashVnd =
+                            expectedDrawerCash(openingCashVnd, measured.drawer.cashIn, measured.drawer.cashOut) -
+                            ownerHandoverVnd;
                         const cashDifferenceVnd = actualCashVnd !== undefined
                             ? drawerDifference(actualCashVnd, expectedCashVnd)
                             : 0;

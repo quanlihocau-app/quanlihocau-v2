@@ -17,8 +17,8 @@ type Data = { items: Item[]; summary: { cashIn: number; cashOut: number; transfe
 const money = (v: number) => new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(v);
 const formatDateTime = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const IN_CATEGORIES = ["Bán gà", "Bán máy", "Bán hàng ngoài khác", "Thu dịch vụ", "Thu khác"];
-const OUT_CATEGORIES = ["Tiền điện", "Tiền nước", "Internet", "Tiền hàng shipper / COD", "Phí vận chuyển", "Nhập hàng ngoài", "Chi phí khác"];
+const IN_CATEGORIES = ["Thu khác", "Bán hàng ngoài", "Bán gà", "Bán máy", "Thu dịch vụ"];
+const OUT_CATEGORIES = ["Chi phí khác", "Nhập nước / Mồi / Hàng ngoài", "Mua cá / Trả tiền cá", "Nộp tiền cho chủ hồ", "Tiền điện", "Tiền nước", "Internet", "Tiền hàng shipper / COD", "Phí vận chuyển"];
 
 export function CashbookView({ canWrite, lakeName, lakeId }: { canWrite: boolean; lakeName: string; lakeId: string }) {
     const url = useSearchParams();
@@ -43,6 +43,10 @@ export function CashbookView({ canWrite, lakeName, lakeId }: { canWrite: boolean
     const [amount, setAmount] = useState("");
     const [description, setDescription] = useState("");
     const [category, setCategory] = useState(() => url.get("action") === "expense" ? OUT_CATEGORIES[0] : IN_CATEGORIES[0]);
+    const [handoverOpen, setHandoverOpen] = useState(false);
+    const [handoverAmount, setHandoverAmount] = useState("");
+    const [handoverNote, setHandoverNote] = useState("");
+    const [handoverBusy, setHandoverBusy] = useState(false);
     const pending = useRef<{ body: string; key: string } | null>(null);
     const submitting = useRef(false);
     const scopeFilters = Object.fromEntries(["areaId", "hutId", "customerId", "packageId", "productId", "employeeId", "sessionStatus"].flatMap(k => url.get(k) ? [[k, url.get(k)!]] : []));
@@ -108,9 +112,49 @@ export function CashbookView({ canWrite, lakeName, lakeId }: { canWrite: boolean
         } catch (e) { setError(e instanceof Error ? e.message : "Không thể xuất file."); }
         finally { setExporting(false); }
     }
+    async function submitHandover(e: React.FormEvent) {
+        e.preventDefault();
+        if (handoverBusy) return;
+        const amountVnd = Number(handoverAmount);
+        if (!Number.isInteger(amountVnd) || amountVnd <= 0 || amountVnd > 2147483647) {
+            setError("Nhập số tiền mặt nộp cho chủ hồ (số nguyên dương).");
+            return;
+        }
+        setHandoverBusy(true);
+        setError("");
+        setMessage("");
+        try {
+            const r = await fetch("/api/cashbook/owner-handover", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    amountVnd,
+                    note: handoverNote.trim() || undefined,
+                }),
+            });
+            const result = await r.json();
+            if (!r.ok) throw new Error(result.error || "Không thể ghi nhận nộp tiền.");
+            setHandoverAmount("");
+            setHandoverNote("");
+            setHandoverOpen(false);
+            await Promise.all([
+                client.invalidateQueries({ queryKey: ["cashbook", lakeId] }),
+                client.invalidateQueries({ queryKey: ["reports", lakeId] }),
+                client.invalidateQueries({ queryKey: ["report-detail", lakeId] }),
+            ]);
+            setMessage(
+                `Đã ghi nhận nộp ${money(amountVnd)} tiền mặt cho chủ hồ (đã trừ két NV, không tính vào chi phí).`,
+            );
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Không thể ghi nhận nộp tiền cho chủ hồ.");
+        } finally {
+            setHandoverBusy(false);
+        }
+    }
+
     function openForm(value: string) { setKind(value); setCategory(value === "IN" ? IN_CATEGORIES[0] : OUT_CATEGORIES[0]); setError(""); setFormOpen(true); }
     return <div className="finance-ui cashbook-page min-h-screen bg-slate-50"><main className="cashbook-main mx-auto max-w-5xl space-y-4 text-slate-900">
-        <header className="cashbook-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-auto-center="true"><div className="min-w-0"><Link href={returnTo} className="inline-flex min-h-10 items-center text-xs font-semibold text-slate-500">← Quay lại</Link><h1 className="text-2xl font-bold tracking-tight">Sổ thu chi</h1><p className="mt-1 break-words text-sm text-slate-500">{lakeName}</p></div>{canWrite && <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto"><Button disabled={busy} onClick={() => openForm("IN")}>＋ Phiếu thu</Button><Button variant="outline" disabled={busy} onClick={() => openForm("OUT")}>＋ Phiếu chi</Button></div>}</header>
+        <header className="cashbook-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-auto-center="true"><div className="min-w-0"><Link href={returnTo} className="inline-flex min-h-10 items-center text-xs font-semibold text-slate-500">← Quay lại</Link><h1 className="text-2xl font-bold tracking-tight">Sổ thu chi</h1><p className="mt-1 break-words text-sm text-slate-500">{lakeName}</p></div>{canWrite && <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto"><Button disabled={busy} onClick={() => openForm("IN")}>＋ Phiếu thu</Button><Button variant="outline" disabled={busy} onClick={() => openForm("OUT")}>＋ Phiếu chi</Button><Button variant="outline" disabled={busy || handoverBusy} onClick={() => { setError(""); setHandoverOpen(true); }} className="col-span-2 sm:col-span-1 border-emerald-600 text-emerald-800 hover:bg-emerald-50">🤝 Nộp tiền chủ hồ</Button></div>}</header>
         <nav aria-label="Quản lý tài chính" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1 text-center text-sm font-semibold" data-no-auto-center="true"><span aria-current="page" className="rounded-xl bg-[#DCFCE7] px-2 py-3 text-[#16A34A]">Thu chi</span><Link href={reportHref} title="Báo cáo cùng kỳ" className="rounded-xl px-2 py-3 text-slate-600 hover:bg-slate-50">Báo cáo →</Link><Link href="/reports/daily" className="rounded-xl px-2 py-3 text-slate-600 hover:bg-slate-50">Chốt ca</Link></nav>
         <p className="text-xs leading-relaxed text-slate-500">Dòng tiền thực thu, thực chi theo bộ lọc. Chênh lệch chưa gồm số dư đầu kỳ; doanh thu và lợi nhuận xem ở báo cáo cùng kỳ.</p>
         {(error || loadError) && <InlineAlert type="error" message={error || loadError?.message || "Không thể tải sổ."} />}
@@ -139,12 +183,51 @@ export function CashbookView({ canWrite, lakeName, lakeId }: { canWrite: boolean
             <p className="text-xs text-slate-600">Dùng cho bán gà, bán máy và hàng ngoài; chi điện, nước, internet, trả tiền hàng shipper. Ghi rõ người mua / người nhận tiền và mã đơn nếu có. Phiếu bán hàng ngoài không trừ kho hồ câu. Tiền vé và hàng đã bán trong app được ghi tự động, không nhập lại ở đây.</p>
             <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
                 <label>Loại phiếu<select className="mt-1 block w-full rounded-lg border border-slate-200 p-2" value={kind} onChange={e => { setKind(e.target.value); setCategory(e.target.value === "IN" ? IN_CATEGORIES[0] : OUT_CATEGORIES[0]); }}><option value="IN">Phiếu thu / bán hàng ngoài</option><option value="OUT">Phiếu chi / trả tiền hàng</option></select></label>
-                <label>Thanh toán<select className="mt-1 block w-full rounded-lg border border-slate-200 p-2" value={payMethod} onChange={e => setPayMethod(e.target.value)}><option value="CASH">Tiền mặt</option><option value="BANK_TRANSFER">Chuyển khoản</option></select></label>
+                <div>
+                    <span className="block text-sm font-medium text-slate-700">Nguồn tiền thanh toán *</span>
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setPayMethod("CASH")}
+                            className={`min-h-11 rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                payMethod === "CASH"
+                                    ? "border-[#1B3B2B] bg-[#1B3B2B] text-white"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                        >
+                            💵 Tiền mặt (Két NV)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setPayMethod("BANK_TRANSFER")}
+                            className={`min-h-11 rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                payMethod === "BANK_TRANSFER"
+                                    ? "border-blue-700 bg-blue-700 text-white"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                        >
+                            🏦 Chuyển khoản
+                        </button>
+                    </div>
+                </div>
                 <label>Hạng mục<select className="mt-1 block w-full rounded-lg border border-slate-200 p-2" value={category} onChange={e => setCategory(e.target.value)}>{(kind === "IN" ? IN_CATEGORIES : OUT_CATEGORIES).map(c => <option key={c}>{c}</option>)}</select></label>
                 <Input label="Số tiền (VNĐ)" required type="number" min={1} max={2147483647} step={1} value={amount} onChange={e => setAmount(e.target.value)} />
                 <Input label="Nội dung / người nhận, người nộp" required maxLength={200} value={description} onChange={e => setDescription(e.target.value)} />
             </fieldset>
             <Button type="submit" disabled={busy} isLoading={busy}>Lưu phiếu</Button>
+        </form>}
+        </BottomSheet>
+        <BottomSheet className="finance-ui cashbook-sheet" isOpen={handoverOpen} onClose={() => { if (!handoverBusy) setHandoverOpen(false); }} title="Nộp tiền mặt cho chủ hồ">
+        {canWrite && <form onSubmit={submitHandover} className="space-y-3 bg-white p-4">
+            <h2 className="font-bold text-emerald-900">🤝 Nộp tiền mặt cho chủ hồ</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+                Dùng khi nhân viên đưa tiền mặt từ két cho chủ hồ giữa ca. Khoản này được ghi nhận là <strong>chuyển quỹ nội bộ</strong>: tự trừ tiền mặt trong két nhân viên nhưng <strong>không tính vào chi phí</strong> và <strong>không làm giảm lợi nhuận</strong>.
+            </p>
+            <fieldset disabled={handoverBusy} className="space-y-3">
+                <Input label="Số tiền mặt nộp cho chủ hồ (VNĐ) *" required type="number" min={1} max={2147483647} step={1} placeholder="VD: 1500000" value={handoverAmount} onChange={e => setHandoverAmount(e.target.value)} />
+                <Input label="Ghi chú (tùy chọn)" maxLength={200} placeholder="VD: Đưa anh Huân giữa ca sáng" value={handoverNote} onChange={e => setHandoverNote(e.target.value)} />
+            </fieldset>
+            <Button type="submit" disabled={handoverBusy} isLoading={handoverBusy} className="w-full">Xác nhận nộp tiền chủ hồ</Button>
         </form>}
         </BottomSheet>
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">

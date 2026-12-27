@@ -19,6 +19,7 @@ export interface DailyReportSummary {
     cashVnd: number;
     cashInVnd?: number;
     cashOutVnd?: number;
+    ownerHandoverVnd?: number;
     transferVnd: number;
     transferInVnd?: number;
     transferOutVnd?: number;
@@ -139,6 +140,7 @@ export interface ReconciliationInfo {
     openingCashVnd: number;
     cashInVnd: number;
     cashOutVnd: number;
+    ownerHandoverVnd?: number;
     expectedDrawerVnd: number;
     openSessions: Array<{
         id: string;
@@ -480,12 +482,13 @@ export function DailyReportView({
     const openingCash = shift.openingCashVnd ?? 0;
     const cashIn = summary.cashInVnd ?? summary.cashVnd;
     const cashOut = summary.cashOutVnd ?? 0;
+    const ownerHandover = summary.ownerHandoverVnd ?? reconciliation?.ownerHandoverVnd ?? 0;
     const transferIn = summary.transferInVnd ?? summary.transferVnd;
 
-    // Accurate expected cash in drawer = opening + cash collected - cash refunded/spent
+    // Accurate expected cash in drawer = opening + cash collected - cash refunded/spent - handed over to owner
     const expectedCashVnd = shift.expectedCashVnd !== undefined
         ? shift.expectedCashVnd
-        : openingCash + cashIn - cashOut;
+        : openingCash + cashIn - cashOut - ownerHandover;
 
     const actualCashParsed =
         actualCashInput.trim() !== ""
@@ -793,20 +796,50 @@ export function DailyReportView({
                                 </p>
                             )}
 
-                            {/* DỰ KIẾN TIỀN MẶT TRONG KÉT */}
-                            <div className="flex items-center justify-between py-3 px-3 rounded-xl bg-linear-to-r from-emerald-100/70 via-emerald-50 to-emerald-100/70 border border-emerald-300 mt-2">
-                                <div>
-                                    <span className="font-black text-slate-900 text-xs sm:text-sm">
-                                        = Tiền mặt phải có trong két
+                            {/* Tiền mặt đã nộp cho chủ hồ (Chuyển quỹ nội bộ - không tính vào chi phí) */}
+                            {ownerHandover > 0 && (
+                                <div className="flex items-center justify-between py-2 bg-amber-50/80 px-2 rounded-lg text-amber-900 mt-1">
+                                    <span className="flex items-center gap-1.5 font-bold">
+                                        <span className="text-amber-600">4.</span>
+                                        <span>(−) Đã nộp tiền mặt cho chủ hồ:</span>
                                     </span>
-                                    <p className="text-[10px] text-emerald-800 font-sans mt-0.5">
-                                        (Đầu ca + Thu tiền mặt − Chi tiền mặt)
-                                    </p>
+                                    <span className="font-extrabold text-amber-800 tabular-nums text-sm">
+                                        −{formatVnd(ownerHandover)}
+                                    </span>
                                 </div>
-                                <span className="text-lg sm:text-xl font-black text-[#1E3A2B] tabular-nums">
-                                    {formatVnd(shift.isClosed && shiftClose?.actualCashVnd != null ? closedExpectedCash : expectedCashVnd)}
-                                </span>
-                            </div>
+                            )}
+
+                            {/* DỰ KIẾN TIỀN MẶT TRONG KÉT */}
+                            {(() => {
+                                const displayExpected = shift.isClosed && shiftClose?.actualCashVnd != null ? closedExpectedCash : expectedCashVnd;
+                                const isNegative = displayExpected < 0;
+                                return (
+                                    <div className={`mt-2 space-y-1.5 rounded-xl border px-3 py-3 ${
+                                        isNegative
+                                            ? "border-rose-300 bg-rose-50/90"
+                                            : "border-emerald-300 bg-linear-to-r from-emerald-100/70 via-emerald-50 to-emerald-100/70"
+                                    }`}>
+                                        <div className="flex items-center justify-between">
+                                            <div>
+                                                <span className="font-black text-slate-900 text-xs sm:text-sm">
+                                                    = Tiền mặt phải có trong két
+                                                </span>
+                                                <p className={`text-[10px] font-sans mt-0.5 ${isNegative ? "text-rose-800" : "text-emerald-800"}`}>
+                                                    (Đầu ca {formatVnd(openingCash)} + Thu TM {formatVnd(cashIn)} − Chi TM {formatVnd(cashOut)}{ownerHandover > 0 ? ` − Nộp chủ hồ ${formatVnd(ownerHandover)}` : ""})
+                                                </p>
+                                            </div>
+                                            <span className={`text-lg sm:text-xl font-black tabular-nums ${isNegative ? "text-rose-700" : "text-[#1E3A2B]"}`}>
+                                                {formatVnd(displayExpected)}
+                                            </span>
+                                        </div>
+                                        {isNegative && (
+                                            <p className="text-[11px] text-rose-800 font-sans leading-snug border-t border-rose-200 pt-1.5">
+                                                ⚠️ <strong>Vì sao bị âm?</strong> Tổng chi tiền mặt trong ca ({formatVnd(cashOut)}) đang lớn hơn quỹ đầu ca + thu tiền mặt ({formatVnd(openingCash + cashIn)}). Hãy kiểm tra xem có phiếu chi bằng <strong>Chuyển khoản</strong> bị ghi nhầm sang <strong>Tiền mặt</strong> hoặc chưa nhập <strong>Tiền mặt đầu ca</strong> hay không.
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             {/* THỰC TẾ ĐẾM ĐƯỢC (Nếu đã chốt) */}
                             {shift.isClosed && shiftClose?.actualCashVnd != null && (

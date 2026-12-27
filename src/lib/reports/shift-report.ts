@@ -281,7 +281,18 @@ export async function loadShiftReport(lakeId: string, requestedShiftId?: string 
     const openingCashVnd = shift.endTime === null ? previousHandoverCash : 0;
 
     const measured = await measureShiftWindow(prisma, lakeId, shift.startTime, shift.endTime ?? now, now);
-    const expectedDrawerVnd = expectedDrawerCash(openingCashVnd, measured.drawer.cashIn, measured.drawer.cashOut);
+    const ownerHandoverAgg = await prisma.fundTransfer.aggregate({
+        where: {
+            lakeId,
+            transferredAt: { gte: shift.startTime, lte: shift.endTime ?? now },
+            toAccount: { name: "Quỹ chủ hồ" },
+        },
+        _sum: { amountVnd: true },
+    });
+    const ownerHandoverVnd = ownerHandoverAgg._sum.amountVnd ?? 0;
+    const expectedDrawerVnd =
+        expectedDrawerCash(openingCashVnd, measured.drawer.cashIn, measured.drawer.cashOut) -
+        ownerHandoverVnd;
     const useFrozen = isClosed && rawClose;
     const revenueVnd = useFrozen ? rawClose.totalRevenueVnd : measured.revenue.totalRevenue;
     const expenseVnd = useFrozen ? rawClose.totalExpenseVnd : measured.totalExpenseVnd;
@@ -426,6 +437,7 @@ export async function loadShiftReport(lakeId: string, requestedShiftId?: string 
         openingCashVnd,
         cashInVnd: measured.drawer.cashIn,
         cashOutVnd: measured.drawer.cashOut,
+        ownerHandoverVnd,
         expectedDrawerVnd,
         identity: REVENUE_IDENTITY,
         openSessions: measured.openSessions,
@@ -448,6 +460,7 @@ export async function loadShiftReport(lakeId: string, requestedShiftId?: string 
             cashVnd: useFrozen ? rawClose.totalCashVnd : measured.drawer.netCash,
             cashInVnd: measured.drawer.cashIn,
             cashOutVnd: measured.drawer.cashOut,
+            ownerHandoverVnd,
             transferVnd: useFrozen ? rawClose.totalTransferVnd : measured.drawer.netTransfer,
             transferInVnd: measured.drawer.transferIn,
             transferOutVnd: measured.drawer.transferOut,

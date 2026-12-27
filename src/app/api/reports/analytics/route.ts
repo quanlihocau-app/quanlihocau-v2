@@ -69,6 +69,8 @@ interface WindowMetrics {
     cashIn: number;
     cashOut: number;
     netCash: number;
+    ownerHandoverVnd: number;
+    staffNetCash: number;
     transferIn: number;
     transferOut: number;
     netTransfer: number;
@@ -232,7 +234,24 @@ export async function GET(request: NextRequest) {
                 },
             });
 
-            const [invoices, payments, expenses, fishBuybacks, sessions] = await Promise.all([invoicesQuery, paymentsQuery, expensesQuery, fishBuybacksQuery, sessionsQuery]);
+            const ownerHandoverQuery = prisma.fundTransfer.aggregate({
+                where: {
+                    lakeId,
+                    transferredAt: { gte: from, lte: to },
+                    toAccount: { name: "Quỹ chủ hồ" },
+                },
+                _sum: { amountVnd: true },
+            });
+
+            const [invoices, payments, expenses, fishBuybacks, sessions, ownerHandoverAgg] = await Promise.all([
+                invoicesQuery,
+                paymentsQuery,
+                expensesQuery,
+                fishBuybacksQuery,
+                sessionsQuery,
+                ownerHandoverQuery,
+            ]);
+            const ownerHandoverVnd = ownerHandoverAgg._sum.amountVnd ?? 0;
 
             // Calculate metrics strictly according to formula
             const validInvoices = invoices.filter(inv => inv.status !== InvoiceStatus.VOIDED);
@@ -323,6 +342,8 @@ export async function GET(request: NextRequest) {
                 cashIn,
                 cashOut,
                 netCash,
+                ownerHandoverVnd,
+                staffNetCash: netCash - ownerHandoverVnd,
                 transferIn,
                 transferOut,
                 netTransfer,
@@ -738,6 +759,8 @@ export async function GET(request: NextRequest) {
                 cashIn: primaryData.cashIn,
                 cashOut: primaryData.cashOut,
                 netCash: primaryData.netCash,
+                ownerHandoverVnd: primaryData.ownerHandoverVnd,
+                staffNetCash: primaryData.staffNetCash,
                 transferIn: primaryData.transferIn,
                 transferOut: primaryData.transferOut,
                 netTransfer: primaryData.netTransfer,

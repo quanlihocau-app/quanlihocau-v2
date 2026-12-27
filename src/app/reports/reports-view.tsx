@@ -131,6 +131,8 @@ interface AnalyticsDataResponse {
         cashIn: number;
         cashOut: number;
         netCash: number;
+        ownerHandoverVnd?: number;
+        staffNetCash?: number;
         transferIn: number;
         transferOut: number;
         netTransfer: number;
@@ -829,24 +831,42 @@ export function ReportsView({ lakeName, lakeId, userRole: initialUserRole }: Rep
                     {activeTab === "revenue" && (
                         <div className="pt-3 space-y-3">
                             <h4 className="text-xs font-bold uppercase text-slate-500">
-                                9-11 & 30. Phân loại Dòng tiền & Hoàn tiền
+                                Phân loại Dòng tiền, Nộp chủ hồ &amp; Hoàn tiền
                             </h4>
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                 <div
                                     onClick={() => router.push(cashbookHref("CASH"))}
-                                    className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3 hover:bg-slate-100 transition-colors"
+                                    className={`cursor-pointer rounded-xl border p-3 transition-colors ${
+                                        (s?.netCash ?? 0) < 0
+                                            ? "border-rose-200 bg-rose-50/70 hover:bg-rose-50"
+                                            : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                    }`}
                                 >
                                     <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                                        <span>
-                                    Tiền mặt</span>
+                                        <span>Tiền mặt trong kỳ (chưa gồm đầu ca)</span>
                                         <span>🔍</span>
                                     </div>
-                                    <div className="mt-1 text-base font-bold text-emerald-700">
+                                    <div
+                                        className={`mt-1 text-base font-bold tabular-nums ${
+                                            (s?.netCash ?? 0) < 0 ? "text-rose-700" : "text-emerald-700"
+                                        }`}
+                                    >
                                         {formatVnd(s?.netCash ?? 0)}
                                     </div>
                                     <div className="text-[11px] text-slate-500 mt-0.5">
                                         Vào: {formatVnd(s?.cashIn ?? 0)} • Ra: {formatVnd(s?.cashOut ?? 0)}
                                     </div>
+                                    {(s?.ownerHandoverVnd ?? 0) > 0 && (
+                                        <div className="text-[11px] text-emerald-800 mt-1 pt-1 border-t border-slate-200/80">
+                                            Đã nộp chủ hồ: <strong>{formatVnd(s?.ownerHandoverVnd ?? 0)}</strong> · NV còn giữ:{" "}
+                                            <strong>{formatVnd(s?.staffNetCash ?? 0)}</strong>
+                                        </div>
+                                    )}
+                                    {(s?.netCash ?? 0) < 0 && (
+                                        <p className="text-[10px] text-rose-700 mt-1 leading-snug">
+                                            Chi tiền mặt vượt thu trong kỳ (hoặc có khoản CK/chi hộ ghi nhầm Tiền mặt). Bấm để kiểm tra chi tiết.
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div
@@ -854,15 +874,24 @@ export function ReportsView({ lakeName, lakeId, userRole: initialUserRole }: Rep
                                     className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3 hover:bg-slate-100 transition-colors"
                                 >
                                     <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                                        <span>
-                                    Chuyển khoản</span>
+                                        <span>Chuyển khoản trong kỳ</span>
                                         <span>🔍</span>
                                     </div>
-                                    <div className="mt-1 text-base font-bold text-blue-700">
+                                    <div
+                                        className={`mt-1 text-base font-bold tabular-nums ${
+                                            (s?.netTransfer ?? 0) < 0 ? "text-rose-700" : "text-blue-700"
+                                        }`}
+                                    >
                                         {formatVnd(s?.netTransfer ?? 0)}
                                     </div>
                                     <div className="text-[11px] text-slate-500 mt-0.5">
                                         Vào: {formatVnd(s?.transferIn ?? 0)} • Ra: {formatVnd(s?.transferOut ?? 0)}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 mt-1">
+                                        Tổng dòng tiền ròng (TM + CK):{" "}
+                                        <strong className="text-slate-800">
+                                            {formatVnd((s?.netCash ?? 0) + (s?.netTransfer ?? 0))}
+                                        </strong>
                                     </div>
                                 </div>
 
