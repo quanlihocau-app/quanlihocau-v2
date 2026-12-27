@@ -3,6 +3,17 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { clearCatalogCache } from "@/lib/query-client";
+
+interface AccessibleLake {
+    id: string;
+    name: string;
+    contactPhone: string | null;
+    role: string;
+    subscriptionPlan: string;
+    subscriptionStatus: string;
+    isCurrent: boolean;
+}
 
 export interface AccountData {
     user: {
@@ -31,7 +42,7 @@ interface AccountSettingsModalProps {
     onPhoneChange?: (newPhone: string) => void;
 }
 
-type ActiveView = "MENU" | "CHANGE_LAKE_NAME" | "CHANGE_PASSWORD" | "CHANGE_PHONE" | "DEVICES";
+type ActiveView = "MENU" | "SWITCH_LAKE" | "CHANGE_LAKE_NAME" | "CHANGE_PASSWORD" | "CHANGE_PHONE" | "DEVICES";
 
 export function AccountSettingsModal({
     isOpen,
@@ -53,6 +64,10 @@ export function AccountSettingsModal({
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [phoneInput, setPhoneInput] = useState("");
+    const [accessibleLakes, setAccessibleLakes] = useState<AccessibleLake[]>([]);
+    const [newBranchName, setNewBranchName] = useState("");
+    const [newBranchPhone, setNewBranchPhone] = useState("");
+    const [switchingLakeId, setSwitchingLakeId] = useState<string | null>(null);
 
     const isLoading = isOpen && !accountData;
 
@@ -101,12 +116,80 @@ export function AccountSettingsModal({
             })
             .catch(() => {});
 
+        fetch("/api/me/lakes")
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { lakes?: AccessibleLake[] } | null) => {
+                if (isMounted && Array.isArray(data?.lakes)) {
+                    setAccessibleLakes(data.lakes);
+                }
+            })
+            .catch(() => {});
+
         return () => {
             isMounted = false;
         };
     }, [isOpen, initialLakeName]);
 
     if (!isOpen) return null;
+
+    // Handle Switch Lake (Multi-Lake / Multi-Branch)
+    const handleSwitchLake = async (targetLakeId: string) => {
+        if (switchingLakeId) return;
+        setSwitchingLakeId(targetLakeId);
+        setMessage(null);
+        try {
+            const res = await fetch("/api/me/lakes", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ lakeId: targetLakeId }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setMessage({ type: "error", text: data.error || "Không thể chuyển hồ câu." });
+                setSwitchingLakeId(null);
+                return;
+            }
+            clearCatalogCache();
+            setMessage({ type: "success", text: `Đang chuyển sang "${data.lakeName}"...` });
+            window.location.reload();
+        } catch {
+            setMessage({ type: "error", text: "Lỗi kết nối mạng khi chuyển hồ câu." });
+            setSwitchingLakeId(null);
+        }
+    };
+
+    // Handle Create New Branch Lake (Owner only)
+    const handleCreateBranchLake = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setMessage(null);
+        if (newBranchName.trim().length < 2) {
+            setMessage({ type: "error", text: "Tên hồ câu mới tối thiểu 2 ký tự." });
+            return;
+        }
+        setIsSubmitting(true);
+        try {
+            const res = await fetch("/api/me/lakes", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    name: newBranchName.trim(),
+                    contactPhone: newBranchPhone.trim() || undefined,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setMessage({ type: "error", text: data.error || "Không thể tạo hồ câu mới." });
+                setIsSubmitting(false);
+                return;
+            }
+            clearCatalogCache();
+            setMessage({ type: "success", text: data.message || "Đã tạo hồ câu mới thành công!" });
+            window.location.reload();
+        } catch {
+            setMessage({ type: "error", text: "Lỗi kết nối mạng khi tạo hồ mới." });
+            setIsSubmitting(false);
+        }
+    };
 
     // Handle Change Lake Name
     const handleChangeLakeName = async (e: React.FormEvent) => {
@@ -311,6 +394,7 @@ export function AccountSettingsModal({
                             <h3 id="account-modal-title" className="text-base sm:text-lg font-bold text-white tracking-wide flex items-center gap-1.5">
                                 <span>🎣</span>
                                 {activeView === "MENU" && "Tùy Chỉnh Tài Khoản"}
+                                {activeView === "SWITCH_LAKE" && "Quản Lý Nhiều Hồ Câu"}
                                 {activeView === "CHANGE_LAKE_NAME" && "Đổi Tên Hồ Câu"}
                                 {activeView === "CHANGE_PASSWORD" && "Đổi Mật Khẩu"}
                                 {activeView === "CHANGE_PHONE" && "Đổi Số Điện Thoại"}
@@ -382,6 +466,40 @@ export function AccountSettingsModal({
 
                             {/* Menu Actions List (Min height >= 48px for Apple HIG) */}
                             <div className="space-y-2.5">
+                                {/* 0. Chuyển hồ / Quản lý nhiều hồ (hiện khi là Chủ hồ hoặc có từ 2 hồ trở lên) */}
+                                {(isOwner || accessibleLakes.length > 1) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveView("SWITCH_LAKE");
+                                            setMessage(null);
+                                        }}
+                                        className="w-full min-h-12 flex items-center justify-between p-3 rounded-2xl bg-emerald-900/50 hover:bg-emerald-800/60 border border-emerald-500/40 transition-all text-left text-sm font-semibold text-white cursor-pointer active:scale-[0.98]"
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700/70 text-amber-300 text-sm">
+                                                🔄
+                                            </span>
+                                            <div>
+                                                <p className="text-xs font-bold text-white">
+                                                    Chuyển hồ / Nhiều chi nhánh
+                                                    {accessibleLakes.length > 0 && (
+                                                        <span className="ml-1.5 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                                            {accessibleLakes.length} hồ
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                <p className="text-[10px] text-emerald-200/80">
+                                                    {isOwner
+                                                        ? "Chuyển đổi nhanh giữa các hồ hoặc tạo hồ mới"
+                                                        : "Chuyển đổi giữa các hồ bạn được phân quyền"}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <span className="text-emerald-300 text-xs font-bold mr-1">→</span>
+                                    </button>
+                                )}
+
                                 {/* 1. Đổi tên hồ (Owner only) */}
                                 {isOwner && (
                                     <button
@@ -486,6 +604,99 @@ export function AccountSettingsModal({
                                     <span className="text-red-400 text-xs font-bold mr-1">→</span>
                                 </button>
                             </div>
+                        </div>
+                    )}
+
+                    {/* ── VIEW 1B: SWITCH LAKE / MULTI-BRANCH ──────────────── */}
+                    {activeView === "SWITCH_LAKE" && (
+                        <div className="space-y-4">
+                            <div className="space-y-2">
+                                <p className="text-xs font-semibold text-emerald-300">
+                                    Danh sách hồ câu của bạn ({accessibleLakes.length}):
+                                </p>
+                                <div className="space-y-2">
+                                    {accessibleLakes.map((lk) => (
+                                        <button
+                                            key={lk.id}
+                                            type="button"
+                                            disabled={lk.isCurrent || Boolean(switchingLakeId)}
+                                            onClick={() => handleSwitchLake(lk.id)}
+                                            className={`w-full min-h-12 flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                                                lk.isCurrent
+                                                    ? "border-emerald-400 bg-emerald-900/70 text-white"
+                                                    : "border-emerald-800/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-stone-200 cursor-pointer active:scale-[0.98]"
+                                            }`}
+                                        >
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-bold text-white truncate">
+                                                    {lk.name}
+                                                </p>
+                                                <p className="text-[10px] text-emerald-300/80">
+                                                    {lk.role === "OWNER" ? "Chủ hồ" : lk.role === "MANAGER" ? "Quản lý" : "Nhân viên"}
+                                                    {lk.contactPhone ? ` • ${lk.contactPhone}` : ""}
+                                                </p>
+                                            </div>
+                                            {lk.isCurrent ? (
+                                                <span className="shrink-0 rounded-full bg-emerald-500/30 border border-emerald-400/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                                                    ✓ Đang mở
+                                                </span>
+                                            ) : (
+                                                <span className="shrink-0 rounded-lg bg-emerald-700/80 px-2.5 py-1 text-[11px] font-bold text-white">
+                                                    {switchingLakeId === lk.id ? "Đang chuyển..." : "Mở hồ này"}
+                                                </span>
+                                            )}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {isOwner && (
+                                <form
+                                    onSubmit={handleCreateBranchLake}
+                                    className="space-y-3 rounded-2xl border border-emerald-700/40 bg-emerald-950/60 p-3.5"
+                                >
+                                    <div>
+                                        <p className="text-xs font-bold text-amber-300">
+                                            ＋ Tạo thêm hồ câu mới (Chi nhánh mới)
+                                        </p>
+                                        <p className="text-[10px] text-stone-300 mt-0.5 leading-relaxed">
+                                            Mỗi hồ câu có sơ đồ ô, kho hàng, nhân viên và báo cáo tách biệt hoàn toàn. Chủ hồ dùng chung 1 tài khoản để chuyển qua lại nhanh chóng.
+                                        </p>
+                                    </div>
+                                    <input
+                                        type="text"
+                                        required
+                                        maxLength={100}
+                                        value={newBranchName}
+                                        onChange={(e) => setNewBranchName(e.target.value)}
+                                        placeholder="Tên hồ câu mới (VD: Hồ Câu Cơ Sở 2)"
+                                        className="w-full h-11 px-3.5 rounded-xl border border-emerald-600/40 bg-emerald-950/80 text-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-400 placeholder:text-stone-400"
+                                    />
+                                    <input
+                                        type="tel"
+                                        maxLength={20}
+                                        value={newBranchPhone}
+                                        onChange={(e) => setNewBranchPhone(e.target.value)}
+                                        placeholder="Số điện thoại liên hệ hồ mới (tùy chọn)"
+                                        className="w-full h-11 px-3.5 rounded-xl border border-emerald-600/40 bg-emerald-950/80 text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-400 placeholder:text-stone-400"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={isSubmitting}
+                                        className="w-full min-h-11 rounded-xl bg-linear-to-r from-emerald-600 to-green-600 text-white text-xs font-bold hover:from-emerald-500 hover:to-green-500 shadow-md transition-all disabled:opacity-50 cursor-pointer active:scale-95"
+                                    >
+                                        {isSubmitting ? "Đang tạo hồ mới..." : "Tạo hồ câu mới & Chuyển sang"}
+                                    </button>
+                                </form>
+                            )}
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveView("MENU")}
+                                className="w-full min-h-11 rounded-xl border border-emerald-800/50 bg-emerald-950/40 text-stone-300 text-xs font-bold hover:bg-emerald-900/50 transition-colors cursor-pointer active:scale-95"
+                            >
+                                Quay lại menu
+                            </button>
                         </div>
                     )}
 

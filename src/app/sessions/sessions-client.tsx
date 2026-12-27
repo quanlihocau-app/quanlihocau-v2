@@ -280,7 +280,7 @@ export function SessionsClient({
     }, []);
     const handleExtensionRequestHandled = useCallback(() => setExtensionSessionId(null), []);
 
-    // ── Tự động đồng bộ thời gian thực danh sách phiên câu mỗi 15 giây ────────
+    // ── Tự động đồng bộ thời gian thực danh sách phiên câu mỗi 30 giây ────────
     // Chỉ đồng bộ khi tab đang mở, có mạng và không mở hộp thoại thao tác/thanh toán
     useEffect(() => {
         const hasOpenModal =
@@ -296,7 +296,7 @@ export function SessionsClient({
                 lastSyncTimeRef.current = Date.now();
                 router.refresh();
             }
-        }, 15_000);
+        }, 30_000);
 
         return () => clearInterval(interval);
     }, [

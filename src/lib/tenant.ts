@@ -162,7 +162,6 @@ export const getTenantContext = cache(async (): Promise<TenantContext | null> =>
 
     // Support Mode (Impersonate) for SUPER_ADMIN
     try {
-        const cookieStore = await cookies();
         const supportLakeId = cookieStore.get("support_lake_id")?.value;
 
         if (supportLakeId) {
@@ -200,25 +199,67 @@ export const getTenantContext = cache(async (): Promise<TenantContext | null> =>
         // cookies() may fail if called outside request context
     }
 
-    const membership = await prisma.membership.findFirst({
-        where: {
-            user: {
-                email: userEmail.toLowerCase(),
+    const membershipSelect = {
+        role: true,
+        user: {
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                phoneVerified: true,
+                isLocked: true,
             },
-            deletedAt: null,
         },
-        include: {
-            user: true,
-            lake: {
-                include: {
-                    organization: true,
+        lake: {
+            select: {
+                id: true,
+                name: true,
+                subscriptionStatus: true,
+                subscriptionExpiresAt: true,
+                subscriptionPlan: true,
+                organization: {
+                    select: {
+                        id: true,
+                        name: true,
+                    },
                 },
             },
         },
-        orderBy: {
-            createdAt: "asc",
-        },
-    });
+    } as const;
+
+    const preferredLakeId = cookieStore.get("active_lake_id")?.value?.trim() || null;
+
+    let membership = preferredLakeId
+        ? await prisma.membership.findFirst({
+              where: {
+                  lakeId: preferredLakeId,
+                  user: {
+                      email: userEmail.toLowerCase(),
+                  },
+                  lake: {
+                      deletedAt: null,
+                  },
+                  deletedAt: null,
+              },
+              select: membershipSelect,
+          })
+        : null;
+
+    if (!membership) {
+        membership = await prisma.membership.findFirst({
+            where: {
+                user: {
+                    email: userEmail.toLowerCase(),
+                },
+                deletedAt: null,
+            },
+            select: membershipSelect,
+            orderBy: {
+                createdAt: "asc",
+            },
+        });
+    }
 
     if (membership?.user?.isLocked) {
         return null;
