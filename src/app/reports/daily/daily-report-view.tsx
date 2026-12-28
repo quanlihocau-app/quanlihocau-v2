@@ -575,8 +575,8 @@ export function DailyReportView({
     const closedExpectedCash =
         shiftClose && shift.isClosed
             ? (shiftClose.actualCashVnd !== undefined && shiftClose.actualCashVnd !== null
-                  ? shiftClose.actualCashVnd - (shiftClose.cashDifferenceVnd ?? 0)
-                  : expectedCashVnd)
+                ? shiftClose.actualCashVnd - (shiftClose.cashDifferenceVnd ?? 0)
+                : expectedCashVnd)
             : expectedCashVnd;
 
     // ─────────────────────────────────────────────────────
@@ -650,18 +650,16 @@ export function DailyReportView({
                                             key={s.id}
                                             type="button"
                                             onClick={() => handleSelectShift(s.id)}
-                                            className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                                                isCurrent
+                                            className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${isCurrent
                                                     ? "bg-[#2C4C3B] text-white shadow-xs"
                                                     : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-                                            }`}
+                                                }`}
                                         >
                                             <span>{!s.isClosed ? "🟢 Ca hiện tại" : `Ca ${formatTime(s.startTime)}`}</span>
                                             {idx === 0 && !s.isClosed ? null : <span className="text-[10px] opacity-75">({formatDateTime(s.startTime).split(" ")[1]})</span>}
                                             {s.isClosed && s.cashDifferenceVnd !== undefined && s.cashDifferenceVnd !== 0 && (
-                                                <span className={`px-1 py-0.2 rounded text-[9px] font-black ${
-                                                    s.cashDifferenceVnd < 0 ? "bg-red-500 text-white" : "bg-amber-400 text-slate-950"
-                                                }`}>
+                                                <span className={`px-1 py-0.5 rounded text-[9px] font-black ${s.cashDifferenceVnd < 0 ? "bg-red-500 text-white" : "bg-amber-400 text-slate-950"
+                                                    }`}>
                                                     {s.cashDifferenceVnd < 0 ? "Thiếu" : "Thừa"}
                                                 </span>
                                             )}
@@ -814,11 +812,10 @@ export function DailyReportView({
                                 const displayExpected = shift.isClosed && shiftClose?.actualCashVnd != null ? closedExpectedCash : expectedCashVnd;
                                 const isNegative = displayExpected < 0;
                                 return (
-                                    <div className={`mt-2 space-y-1.5 rounded-xl border px-3 py-3 ${
-                                        isNegative
+                                    <div className={`mt-2 space-y-1.5 rounded-xl border px-3 py-3 ${isNegative
                                             ? "border-rose-300 bg-rose-50/90"
                                             : "border-emerald-300 bg-linear-to-r from-emerald-100/70 via-emerald-50 to-emerald-100/70"
-                                    }`}>
+                                        }`}>
                                         <div className="flex items-center justify-between">
                                             <div>
                                                 <span className="font-black text-slate-900 text-xs sm:text-sm">
@@ -1019,13 +1016,12 @@ export function DailyReportView({
                                                             {st.userName}
                                                         </span>
                                                         <span
-                                                            className={`rounded-md px-1.5 py-0.2 text-[9px] font-bold ${
-                                                                st.role === "OWNER"
+                                                            className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${st.role === "OWNER"
                                                                     ? "bg-purple-100 text-purple-800 border border-purple-200"
                                                                     : st.role === "MANAGER"
-                                                                    ? "bg-blue-100 text-blue-800 border border-blue-200"
-                                                                    : "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                                                            }`}
+                                                                        ? "bg-blue-100 text-blue-800 border border-blue-200"
+                                                                        : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                                                }`}
                                                         >
                                                             {st.roleLabel}
                                                         </span>
@@ -1155,13 +1151,12 @@ export function DailyReportView({
                                 {shiftClose.cashDifferenceVnd !== undefined && (
                                     <div className="flex justify-between py-1.5">
                                         <span className="text-slate-500">Đối soát két:</span>
-                                        <span className={`font-bold tabular-nums ${
-                                            shiftClose.cashDifferenceVnd === 0
+                                        <span className={`font-bold tabular-nums ${shiftClose.cashDifferenceVnd === 0
                                                 ? "text-emerald-700"
                                                 : shiftClose.cashDifferenceVnd < 0
-                                                ? "text-red-600"
-                                                : "text-amber-600"
-                                        }`}>
+                                                    ? "text-red-600"
+                                                    : "text-amber-600"
+                                            }`}>
                                             {shiftClose.cashDifferenceVnd === 0
                                                 ? "Khớp 100% (0đ chênh lệch)"
                                                 : `${shiftClose.cashDifferenceVnd > 0 ? "+" : ""}${formatVnd(shiftClose.cashDifferenceVnd)} (${shiftClose.cashDifferenceVnd < 0 ? "Thiếu tiền két" : "Thừa tiền két"})`}
@@ -1244,7 +1239,7 @@ export function DailyReportView({
                         className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs modal-backdrop-animate font-serif"
                         onClick={onBackdropClick}
                     >
-                        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col modal-content-animate font-serif max-h-[88dvh] overflow-y-auto shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom,1rem))]">
+                        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 flex flex-col modal-content-animate font-serif max-h-[88dvh] overflow-y-auto shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom,1rem))]">
                             {/* Modal Header */}
                             <div className="flex items-center justify-between border-b border-slate-100 p-4 sticky top-0 bg-white z-10">
                                 <div className="flex items-center gap-2">
@@ -1394,21 +1389,20 @@ export function DailyReportView({
 
                                     {/* Real-time Status Card */}
                                     {actualCashParsed !== undefined && (
-                                        <div className={`rounded-xl p-3 text-xs font-bold flex items-center justify-between border ${
-                                            differenceVnd === 0
+                                        <div className={`rounded-xl p-3 text-xs font-bold flex items-center justify-between border ${differenceVnd === 0
                                                 ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                                 : differenceVnd! < 0
-                                                ? "bg-red-50 text-red-800 border-red-200"
-                                                : "bg-amber-50 text-amber-800 border-amber-200"
-                                        }`}>
+                                                    ? "bg-red-50 text-red-800 border-red-200"
+                                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                                            }`}>
                                             <div className="flex items-center gap-1.5">
                                                 <span>{differenceVnd === 0 ? "✓" : "⚠"}</span>
                                                 <span>
                                                     {differenceVnd === 0
                                                         ? "Khớp 100% tiền mặt"
                                                         : differenceVnd! < 0
-                                                        ? "Két thiếu tiền"
-                                                        : "Két thừa tiền"}
+                                                            ? "Két thiếu tiền"
+                                                            : "Két thừa tiền"}
                                                 </span>
                                             </div>
                                             <span className="text-sm font-black tabular-nums">

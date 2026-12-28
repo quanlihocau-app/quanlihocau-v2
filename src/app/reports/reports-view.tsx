@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { clearCatalogCache } from "@/lib/query-client";
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -242,6 +243,41 @@ export function ReportsView({ lakeName, lakeId, userRole: initialUserRole }: Rep
     const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
     const [isOptimistic, setIsOptimistic] = useState(false);
 
+    // Danh sách các hồ câu (chi nhánh) để chuyển báo cáo riêng từng hồ 1 chạm
+    const { data: lakesData } = useQuery<{
+        lakes?: Array<{ id: string; name: string; isCurrent: boolean }>;
+    }>({
+        queryKey: ["me-lakes", lakeId],
+        queryFn: async () => {
+            const res = await fetch("/api/me/lakes");
+            if (!res.ok) return { lakes: [] };
+            return res.json();
+        },
+        staleTime: 60_000,
+    });
+    const accessibleLakes = lakesData?.lakes ?? [];
+    const [switchingReportLakeId, setSwitchingReportLakeId] = useState<string | null>(null);
+
+    async function handleSwitchReportLake(targetLakeId: string) {
+        if (switchingReportLakeId) return;
+        setSwitchingReportLakeId(targetLakeId);
+        try {
+            const res = await fetch("/api/me/lakes", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ lakeId: targetLakeId }),
+            });
+            if (res.ok) {
+                clearCatalogCache();
+                window.location.reload();
+                return;
+            }
+        } catch {
+            // ignore
+        }
+        setSwitchingReportLakeId(null);
+    }
+
     // Cập nhật state bộ lọc ngay trước khi fetch (Optimistic UI)
     const handleFilterStateChange = (nextFilter: DateFilterState) => {
         setIsOptimistic(true);
@@ -418,7 +454,30 @@ export function ReportsView({ lakeName, lakeId, userRole: initialUserRole }: Rep
                 />
 
                 {/* Quick Navigation Links */}
-                <div className="w-full px-3 pt-2">
+                <div className="w-full px-3 pt-2 space-y-2">
+                    {accessibleLakes.length >= 2 && (
+                        <div className="flex items-center gap-2 overflow-x-auto rounded-xl border border-emerald-200 bg-white px-3 py-2 shadow-2xs font-sans">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 shrink-0">
+                                📊 Báo cáo riêng từng hồ:
+                            </span>
+                            {accessibleLakes.map((lk) => (
+                                <button
+                                    key={lk.id}
+                                    type="button"
+                                    disabled={lk.isCurrent || Boolean(switchingReportLakeId)}
+                                    onClick={() => handleSwitchReportLake(lk.id)}
+                                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all ${
+                                        lk.isCurrent
+                                            ? "bg-[#1B3B2B] text-white shadow-xs"
+                                            : "bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer"
+                                    }`}
+                                >
+                                    {lk.isCurrent ? `✓ ${lk.name}` : lk.name}
+                                    {switchingReportLakeId === lk.id ? " …" : ""}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     <div className="grid grid-cols-2 gap-2 font-sans">
                         <button
                             type="button"

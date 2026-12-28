@@ -33,6 +33,7 @@ const createBranchSchema = z.object({
         .min(2, "Tên hồ câu tối thiểu 2 ký tự.")
         .max(100, "Tên hồ câu tối đa 100 ký tự."),
     contactPhone: z.string().trim().max(20).optional().nullable(),
+    includeExistingStaff: z.boolean().optional().default(true),
 });
 
 function setActiveLakeCookie(response: NextResponse, lakeId: string) {
@@ -231,6 +232,29 @@ export async function POST(request: Request) {
                     role: Role.OWNER,
                 },
             });
+
+            // Tùy chọn cấp quyền cho nhân viên/quản lý hiện tại cùng truy cập chi nhánh mới
+            if (parsed.data.includeExistingStaff) {
+                const currentStaff = await tx.membership.findMany({
+                    where: {
+                        lakeId: tenant.lakeId,
+                        userId: { not: tenant.userId },
+                        deletedAt: null,
+                        role: { in: [Role.MANAGER, Role.STAFF] },
+                    },
+                    select: { userId: true, role: true },
+                });
+                if (currentStaff.length > 0) {
+                    await tx.membership.createMany({
+                        data: currentStaff.map((s) => ({
+                            userId: s.userId,
+                            lakeId: lake.id,
+                            role: s.role,
+                        })),
+                        skipDuplicates: true,
+                    });
+                }
+            }
 
             // Khởi tạo sẵn Khu chính & Quỹ tiền mặt quầy để chi nhánh mới dùng được ngay
             await tx.area.create({

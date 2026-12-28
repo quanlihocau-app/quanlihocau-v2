@@ -10,6 +10,12 @@ import { OnboardingModal, openGuideModal } from "@/components/guide/onboarding-m
 import { useNetworkStatus } from "@/lib/network/use-network-status";
 import { useOutdoorMode } from "@/hooks/use-outdoor-mode";
 import { HeaderClock } from "./header-clock";
+
+interface SwitchableLake {
+    id: string;
+    name: string;
+    isCurrent: boolean;
+}
 import { AccountSettingsModal } from "./account-settings-modal";
 import { NotificationBell } from "./notification-bell";
 
@@ -130,6 +136,43 @@ export function MobileAppHeader({
         () => cachedAccountMeta?.phone ?? null,
     );
     const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+    const [switchableLakes, setSwitchableLakes] = useState<SwitchableLake[]>([]);
+    const [switchingLakeId, setSwitchingLakeId] = useState<string | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        fetch("/api/me/lakes")
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { lakes?: SwitchableLake[] } | null) => {
+                if (active && Array.isArray(data?.lakes)) {
+                    setSwitchableLakes(data.lakes);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const handleQuickSwitchLake = async (targetLakeId: string) => {
+        if (switchingLakeId) return;
+        setSwitchingLakeId(targetLakeId);
+        try {
+            const res = await fetch("/api/me/lakes", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ lakeId: targetLakeId }),
+            });
+            if (res.ok) {
+                clearCatalogCache();
+                window.location.reload();
+                return;
+            }
+        } catch {
+            // ignore network error
+        }
+        setSwitchingLakeId(null);
+    };
 
     const currentLakeName = overrideLakeName ?? lakeName;
     const currentPhone = overridePhone ?? propPhone ?? "0855 550 813";
@@ -280,6 +323,32 @@ export function MobileAppHeader({
                             <HeaderClock theme={isOutdoorMode ? "light" : "dark"} />
                         </div>
                     </div>
+
+                    {/* ── Quick 1-Tap Lake Switcher Bar (chỉ hiện khi tài khoản có từ 2 hồ trở lên) ── */}
+                    {switchableLakes.length >= 2 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pt-0.5 pb-0.5 no-scrollbar">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/80 shrink-0">
+                                Hồ:
+                            </span>
+                            {switchableLakes.map((lk) => (
+                                <button
+                                    key={lk.id}
+                                    type="button"
+                                    disabled={lk.isCurrent || Boolean(switchingLakeId)}
+                                    onClick={() => handleQuickSwitchLake(lk.id)}
+                                    className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-all ${
+                                        lk.isCurrent
+                                            ? "bg-amber-400 text-emerald-950 shadow-xs"
+                                            : "bg-emerald-950/70 text-emerald-200 border border-emerald-600/40 hover:bg-emerald-900/90 hover:text-white cursor-pointer active:scale-95"
+                                    }`}
+                                >
+                                    <span>{lk.isCurrent ? "●" : "○"}</span>
+                                    <span className="max-w-32 truncate">{lk.name}</span>
+                                    {switchingLakeId === lk.id && <span>…</span>}
+                                </button>
+                            ))}
+                        </div>
+                    )}
 
                     {/* ── Bottom Bar: Badges, Offline Status & Quick Actions ── */}
                     <div className="flex w-full flex-wrap items-center justify-between gap-1.5 pt-0.5 border-t border-emerald-800/25">

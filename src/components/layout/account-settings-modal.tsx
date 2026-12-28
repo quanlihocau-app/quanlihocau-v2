@@ -67,6 +67,7 @@ export function AccountSettingsModal({
     const [accessibleLakes, setAccessibleLakes] = useState<AccessibleLake[]>([]);
     const [newBranchName, setNewBranchName] = useState("");
     const [newBranchPhone, setNewBranchPhone] = useState("");
+    const [includeExistingStaff, setIncludeExistingStaff] = useState(true);
     const [switchingLakeId, setSwitchingLakeId] = useState<string | null>(null);
 
     const isLoading = isOpen && !accountData;
@@ -174,6 +175,7 @@ export function AccountSettingsModal({
                 body: JSON.stringify({
                     name: newBranchName.trim(),
                     contactPhone: newBranchPhone.trim() || undefined,
+                    includeExistingStaff,
                 }),
             });
             const data = await res.json();
@@ -680,6 +682,17 @@ export function AccountSettingsModal({
                                         placeholder="Số điện thoại liên hệ hồ mới (tùy chọn)"
                                         className="w-full h-11 px-3.5 rounded-xl border border-emerald-600/40 bg-emerald-950/80 text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-400 placeholder:text-stone-400"
                                     />
+                                    <label className="flex items-start gap-2 text-[11px] text-emerald-100 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={includeExistingStaff}
+                                            onChange={(e) => setIncludeExistingStaff(e.target.checked)}
+                                            className="mt-0.5 h-4 w-4 rounded border-emerald-500 accent-emerald-500"
+                                        />
+                                        <span>
+                                            Cho phép nhân viên hiện tại cùng truy cập và chuyển đổi sang hồ mới này
+                                        </span>
+                                    </label>
                                     <button
                                         type="submit"
                                         disabled={isSubmitting}
