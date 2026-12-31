@@ -15,6 +15,7 @@ import {
 } from "@/lib/pos/pricing-settings";
 import { recordShiftTransaction } from "@/lib/pos/shift-ledger";
 import { prisma } from "@/lib/prisma";
+import { safeImageUrlSchema } from "@/lib/security/safe-media";
 import {
     AuthenticationError,
     ForbiddenError,
@@ -42,7 +43,7 @@ const createBuybackSchema = z
         invoiceId: z.string().uuid().optional(),
         paymentMethod: z.enum(["CASH", "BANK_TRANSFER"]).optional(),
         disposition: z.enum(["SELL_BACK", "TAKE_HOME"]).default("SELL_BACK"),
-        photoUrl: z.string().max(1_500_000).nullable().optional(),
+        photoUrl: safeImageUrlSchema,
     })
     .strict();
 

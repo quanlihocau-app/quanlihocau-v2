@@ -9,6 +9,8 @@ const COOKIE_NAME = 'qa_session'
 const protectedPrefixes = [
   '/dashboard',
   '/sessions',
+  '/chot-ca',
+  '/canh-bao',
   '/facilities',
   '/reports',
   '/inventory',
@@ -61,6 +63,15 @@ function checkRateLimit(ip: string, isAuthRoute: boolean): { allowed: boolean; r
   const current = rateLimitMap.get(bucketKey)
 
   if (!current || now > current.resetTime) {
+    // Giới hạn kích thước map chống tràn RAM khi bị flood nhiều IP giả trên VPS
+    if (rateLimitMap.size >= 10_000) {
+      for (const [key, bucket] of rateLimitMap.entries()) {
+        if (now > bucket.resetTime || rateLimitMap.size >= 10_000) {
+          rateLimitMap.delete(key)
+          if (rateLimitMap.size < 8_000) break
+        }
+      }
+    }
     rateLimitMap.set(bucketKey, { count: 1, resetTime: now + windowMs })
     return { allowed: true, retryAfter: 0, remaining: limit - 1, limit }
   }
@@ -78,7 +89,7 @@ function applySecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set('X-Content-Type-Options', 'nosniff')
   response.headers.set('X-Frame-Options', 'SAMEORIGIN')
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), serial=(self), usb=(self)')
+  response.headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), serial=(self), usb=(self)')
   response.headers.set('X-XSS-Protection', '1; mode=block')
   response.headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
 
@@ -167,7 +178,14 @@ export async function proxy(request: NextRequest) {
           const originHost = new URL(origin).host.toLowerCase()
           const hostHeader = (request.headers.get('x-forwarded-host') || request.headers.get('host') || '').toLowerCase().split(',')[0].trim()
 
-          const isDevOrTest = originHost.includes('localhost') || originHost.includes('127.0.0.1') || originHost.includes('isolated.local')
+          const isLocalhostHost =
+            originHost === 'localhost' ||
+            originHost.startsWith('localhost:') ||
+            originHost === '127.0.0.1' ||
+            originHost.startsWith('127.0.0.1:') ||
+            originHost === 'isolated.local' ||
+            originHost.startsWith('isolated.local:')
+          const isDevOrTest = process.env.NODE_ENV !== 'production' && isLocalhostHost
           const isMatch = originHost === hostHeader || isDevOrTest
 
           if (!isMatch) {

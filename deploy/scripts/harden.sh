@@ -104,6 +104,24 @@ if [[ "$(cat /tmp/qlhc-docker-restart)" == "1" ]]; then
 fi
 rm -f /tmp/qlhc-docker-restart
 
+echo "harden: tối ưu bảo mật mạng nhân Linux (sysctl, an toàn với Docker & OneDash)"
+cat > /etc/sysctl.d/99-quanlihocau-security.conf <<'EOF'
+# Chống SYN flood & IP spoofing (an toàn với Docker bridge và OneDash)
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+EOF
+sysctl --system >/dev/null || true
+
 echo "harden: giữ nguyên agent OneDash của iNET, không stop hay disable unit giám sát."
 
 echo "harden: tường lửa. Mở SSH ${SSH_PORT} trước, rồi mới bật UFW."
@@ -153,6 +171,12 @@ KbdInteractiveAuthentication no
 ChallengeResponseAuthentication no
 PermitRootLogin no
 PubkeyAuthentication yes
+MaxAuthTries 3
+LoginGraceTime 30
+X11Forwarding no
+AllowTcpForwarding no
+ClientAliveInterval 300
+ClientAliveCountMax 2
 EOF
     sshd -t
     systemctl reload ssh || systemctl reload sshd

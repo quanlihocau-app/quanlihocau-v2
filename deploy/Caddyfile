@@ -19,7 +19,21 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(), geolocation=(), serial=(self), usb=(self)"
+		Cross-Origin-Opener-Policy "same-origin-allow-popups"
 		-Server
+	}
+
+	# Chặn sớm các đường dẫn dò quét phổ biến tại biên (tiết kiệm CPU/RAM VPS iNET).
+	@blocked_probes {
+		path /.env /.env.* /.git /.git/* /.htaccess /wp-login.php /wp-admin /wp-admin/* /xmlrpc.php /api/test/*
+		path_regexp ^/.*\.php$
+	}
+	respond @blocked_probes 404
+
+	# Giới hạn kích thước request body tối đa 5MB (đủ cho ảnh hóa đơn/cá, chống tràn RAM Next.js).
+	request_body {
+		max_size 5MB
 	}
 
 	# Trang prerender (/login, /register, /bang-gia, /thiet-bi-may-in) gửi s-maxage dài.

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
 import { actionReasonSchema } from "@/lib/action-reason";
+import { validatePublicWebhookUrl } from "@/lib/alerts/webhook";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { getPondPricingSettings } from "@/lib/pos/pricing-settings";
 import { prisma } from "@/lib/prisma";
@@ -64,6 +65,16 @@ export async function PATCH(request: Request) {
         }
 
         const { reason, ...fields } = parsed.data;
+        if (fields.alertWebhookUrl !== undefined && fields.alertWebhookUrl !== null && fields.alertWebhookUrl !== "") {
+            const webhookCheck = validatePublicWebhookUrl(fields.alertWebhookUrl);
+            if (!webhookCheck.ok) {
+                return NextResponse.json(
+                    { error: webhookCheck.error ?? "URL webhook không hợp lệ." },
+                    { status: 400 },
+                );
+            }
+            fields.alertWebhookUrl = webhookCheck.normalizedUrl ?? null;
+        }
         const before = await getPondPricingSettings(tenant.lakeId);
         const meta = await readRequestMeta();
 

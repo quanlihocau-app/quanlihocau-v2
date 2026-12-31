@@ -7,6 +7,9 @@ services:
   db:
     image: postgres:18
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 150
     shm_size: 128mb
     mem_limit: 640m
     environment:
@@ -42,6 +45,9 @@ services:
   app:
     image: ${APP_IMAGE:-ghcr.io/quanlihocau-app/quanlihocau-v2:unset}
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
     mem_limit: 896m
     env_file:
       - ../.env
@@ -71,6 +77,9 @@ services:
   caddy:
     image: ${CADDY_IMAGE:-ghcr.io/quanlihocau-app/quanlihocau-v2:caddy-unset}
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
     mem_limit: 192m
     ports:
       - "80:80"
@@ -101,6 +110,9 @@ services:
   scheduler:
     image: ${SCHEDULER_IMAGE:-ghcr.io/quanlihocau-app/quanlihocau-v2:scheduler-unset}
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
     mem_limit: 256m
     env_file:
       - ../.env

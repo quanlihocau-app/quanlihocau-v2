@@ -11,6 +11,7 @@ import {
     type PettyCashCategory,
 } from "@/lib/pos/shift-ledger";
 import { prisma } from "@/lib/prisma";
+import { safeImageUrlSchema } from "@/lib/security/safe-media";
 import {
     AuthenticationError,
     ForbiddenError,
@@ -25,7 +26,7 @@ const createPettyCashSchema = z.object({
         .default("OTHER"),
     staffUserId: z.string().uuid().nullable().optional(),
     reason: z.string().trim().min(3, "Vui lòng nhập lý do chi vặt (ít nhất 3 ký tự).").max(300),
-    receiptImageUrl: z.string().max(1_500_000).nullable().optional(),
+    receiptImageUrl: safeImageUrlSchema,
 });
 
 /**

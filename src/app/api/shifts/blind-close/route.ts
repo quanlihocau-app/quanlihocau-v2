@@ -11,6 +11,7 @@ import {
 } from "@/lib/fraud-alerts";
 import { shiftStartInstant } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { safeImageUrlSchema } from "@/lib/security/safe-media";
 import { startOfVnDay } from "@/lib/reports/date-utils";
 import { handoverCash, listOpenSessions, measureShiftWindow } from "@/lib/reports/shift-report";
 import {
@@ -43,7 +44,7 @@ const pettyCashItemSchema = z.object({
         .default("OTHER"),
     staffUserId: z.string().uuid().nullable().optional(),
     reason: z.string().trim().min(2, "Vui lòng nhập lý do chi vặt.").max(300),
-    receiptImageUrl: z.string().max(1_500_000).nullable().optional(),
+    receiptImageUrl: safeImageUrlSchema,
 });
 
 const submitBlindCloseSchema = z.object({
