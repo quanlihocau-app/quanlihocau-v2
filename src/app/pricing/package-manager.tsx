@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 
 export interface PackageItem {
@@ -128,8 +129,19 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
         closeOnEscape: !isEditing,
     });
 
-    async function handleEdit(event: FormEvent<HTMLFormElement>) {
+    const [pendingEditConfirm, setPendingEditConfirm] = useState(false);
+    const [pendingDeletePackage, setPendingDeletePackage] = useState<PackageItem | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+
+    function handleEdit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (!editingPackage) return;
+        setEditError("");
+        setPendingEditConfirm(true);
+    }
+
+    async function confirmEdit(reason: string) {
         if (!editingPackage) return;
 
         setEditError("");
@@ -144,6 +156,7 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
                     durationMinutes: Number(editDurationMinutes),
                     priceVnd: Number(editPriceVnd),
                     overtimeHourlyVnd: Number(editOvertimeHourlyVnd),
+                    reason,
                 }),
             });
 
@@ -155,6 +168,7 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
                 return;
             }
 
+            setPendingEditConfirm(false);
             closeEditModal();
             setActionMessage("Đã cập nhật gói câu thành công.");
             setTimeout(() => setActionMessage(""), 3000);
@@ -166,14 +180,21 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
         }
     }
 
-    async function handleDelete(pkg: PackageItem) {
-        if (!window.confirm(`Bạn có chắc chắn muốn xóa gói câu "${pkg.name}" không?`)) {
-            return;
-        }
+    function handleDelete(pkg: PackageItem) {
+        setDeleteError(null);
+        setPendingDeletePackage(pkg);
+    }
+
+    async function confirmDelete(reason: string) {
+        if (!pendingDeletePackage) return;
+        setIsDeleting(true);
+        setDeleteError(null);
 
         try {
-            const response = await fetch(`/api/packages/${pkg.id}`, {
+            const response = await fetch(`/api/packages/${pendingDeletePackage.id}`, {
                 method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
 
             const result = (await response.json()) as {
@@ -182,15 +203,18 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
             };
 
             if (!response.ok) {
-                alert(result.error ?? "Không thể xóa gói câu.");
+                setDeleteError(result.error ?? "Không thể xóa gói câu.");
                 return;
             }
 
+            setPendingDeletePackage(null);
             setActionMessage(result.message ?? "Đã xóa gói câu thành công.");
             setTimeout(() => setActionMessage(""), 3000);
             router.refresh();
         } catch {
-            alert("Đã xảy ra lỗi khi xóa gói câu.");
+            setDeleteError("Đã xảy ra lỗi khi xóa gói câu.");
+        } finally {
+            setIsDeleting(false);
         }
     }
 
@@ -499,6 +523,41 @@ export function PackageManager({ packages, canManage }: PackageManagerProps) {
                     </div>
                 </div>
             )}
+
+            <ReasonConfirmModal
+                isOpen={pendingEditConfirm && Boolean(editingPackage)}
+                actionType="edit"
+                title="Xác nhận sửa gói câu"
+                description={
+                    editingPackage
+                        ? `Lưu thay đổi giá và thời lượng cho gói "${editingPackage.name}".`
+                        : undefined
+                }
+                confirmLabel="Đồng ý lưu"
+                isLoading={isEditing}
+                error={editError || null}
+                onCancel={() => setPendingEditConfirm(false)}
+                onConfirm={confirmEdit}
+            />
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingDeletePackage)}
+                actionType="delete"
+                title="Xác nhận xóa gói câu"
+                description={
+                    pendingDeletePackage
+                        ? `Vô hiệu hóa gói câu "${pendingDeletePackage.name}". Các phiên câu đã mở trước đó không bị ảnh hưởng.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={isDeleting}
+                error={deleteError}
+                onCancel={() => {
+                    setPendingDeletePackage(null);
+                    setDeleteError(null);
+                }}
+                onConfirm={confirmDelete}
+            />
         </div>
     );
 }

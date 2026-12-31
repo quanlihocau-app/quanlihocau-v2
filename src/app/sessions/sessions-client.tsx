@@ -5,6 +5,8 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { QuickPettyCashModal } from "@/components/shifts/quick-petty-cash-modal";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { SessionActions, getCachedProducts } from "./session-actions";
 import { sessionBalancePresentation } from "@/lib/money";
 import {
@@ -170,7 +172,7 @@ export function SessionsClient({
     useEffect(() => {
         if (sessions.length === 0) return;
         const timer = setTimeout(() => {
-            getCachedProducts().catch(() => {});
+            getCachedProducts().catch(() => { });
         }, 350);
         return () => clearTimeout(timer);
     }, [sessions.length]);
@@ -332,24 +334,33 @@ export function SessionsClient({
         }
     }, [router]);
 
-    const handleClearSampleSessions = useCallback(async () => {
-        if (!confirm("Bạn có chắc chắn muốn dọn dẹp các vé mẫu trải nghiệm không?")) {
-            return;
-        }
+    const [isClearSampleModalOpen, setIsClearSampleModalOpen] = useState(false);
+    const [clearSampleError, setClearSampleError] = useState<string | null>(null);
+    const [isPettyCashModalOpen, setIsPettyCashModalOpen] = useState(false);
+
+    const handleClearSampleSessions = useCallback(() => {
+        setClearSampleError(null);
+        setIsClearSampleModalOpen(true);
+    }, []);
+
+    const confirmClearSampleSessions = useCallback(async (reason: string) => {
         setIsClearingSample(true);
+        setClearSampleError(null);
         try {
             const res = await fetch("/api/fishing-sessions/sample", {
                 method: "DELETE",
                 headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
             const data = await res.json();
             if (data.ok) {
+                setIsClearSampleModalOpen(false);
                 router.refresh();
             } else {
-                alert(data.error || "Không thể xoá vé mẫu.");
+                setClearSampleError(data.error || "Không thể xoá vé mẫu.");
             }
         } catch {
-            alert("Lỗi kết nối khi xoá vé mẫu.");
+            setClearSampleError("Lỗi kết nối khi xoá vé mẫu.");
         } finally {
             setIsClearingSample(false);
         }
@@ -391,15 +402,15 @@ export function SessionsClient({
                     const updatedPayments: SerializablePayment[] =
                         options?.paidNow && newLine.totalVnd > 0
                             ? [
-                                  ...(inv.payments ?? []),
-                                  {
-                                      id: `optimistic-pay-${Date.now()}`,
-                                      amountVnd: newLine.totalVnd,
-                                      method: options.paymentMethod ?? "CASH",
-                                      direction: "IN",
-                                      createdAt: nowIso,
-                                  },
-                              ]
+                                ...(inv.payments ?? []),
+                                {
+                                    id: `optimistic-pay-${Date.now()}`,
+                                    amountVnd: newLine.totalVnd,
+                                    method: options.paymentMethod ?? "CASH",
+                                    direction: "IN",
+                                    createdAt: nowIso,
+                                },
+                            ]
                             : (inv.payments ?? []);
 
                     const updatedInv = {
@@ -567,7 +578,27 @@ export function SessionsClient({
     }
 
     return (
-        <div className="font-serif">
+        <div className="font-sans">
+            {/* Thanh công cụ nhanh Phần 9: 2 nút lớn [+ Tạo vé mới] & [- Chi vặt] */}
+            <div className="mb-3 grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-between">
+                {canOpenSession ? (
+                    <Link
+                        href="/sessions/new"
+                        className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-[#1B3B2B] px-4 text-sm font-bold text-white hover:bg-[#142d20] active:scale-[0.98] transition-all sm:flex-none sm:px-6"
+                    >
+                        <span>+ Tạo vé mới</span>
+                    </Link>
+                ) : (
+                    <div />
+                )}
+                <button
+                    type="button"
+                    onClick={() => setIsPettyCashModalOpen(true)}
+                    className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 text-sm font-bold text-white hover:bg-amber-700 active:scale-[0.98] transition-all cursor-pointer sm:flex-none sm:px-6"
+                >
+                    <span>− Chi vặt</span>
+                </button>
+            </div>
             {initialSessionId && !sessions.some((s) => s.id === initialSessionId) && (
                 <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                     Phiên được chọn đã kết thúc hoặc không còn khả dụng trong hồ này. Chọn phiên khác hoặc <Link href="/invoices/history" className="font-bold underline">xem lịch sử vé</Link>.
@@ -581,23 +612,23 @@ export function SessionsClient({
                     s.customer?.name?.includes("Mẫu") ||
                     s.customer?.name?.includes("Khách quen")
             ) && (
-                <div className="mb-3 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950 shadow-2xs font-serif">
-                    <div className="flex items-center gap-2">
-                        <span className="flex h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                        <span>
-                            Đang có <strong>vé mẫu trải nghiệm</strong> trên bàn POS. Bạn có thể bấm vào vé để thử gọi nước, cân cá cấn trừ hoặc thanh toán.
-                        </span>
+                    <div className="mb-3 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950 shadow-2xs font-serif">
+                        <div className="flex items-center gap-2">
+                            <span className="flex h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                            <span>
+                                Đang có <strong>vé mẫu trải nghiệm</strong> trên bàn POS. Bạn có thể bấm vào vé để thử gọi nước, cân cá cấn trừ hoặc thanh toán.
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleClearSampleSessions}
+                            disabled={isClearingSample}
+                            className="shrink-0 text-[11px] font-bold text-amber-900 hover:text-red-700 underline cursor-pointer ml-3 disabled:opacity-50"
+                        >
+                            {isClearingSample ? "Đang xoá..." : "Xoá vé mẫu"}
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        onClick={handleClearSampleSessions}
-                        disabled={isClearingSample}
-                        className="shrink-0 text-[11px] font-bold text-amber-900 hover:text-red-700 underline cursor-pointer ml-3 disabled:opacity-50"
-                    >
-                        {isClearingSample ? "Đang xoá..." : "Xoá vé mẫu"}
-                    </button>
-                </div>
-            )}
+                )}
             {/* ── Bảng Hướng Dẫn Trực Quan Cho Người Mới (Dễ hiểu cho học sinh lớp 5) ── */}
             <div className="mb-3 rounded-2xl border border-emerald-200/90 bg-linear-to-r from-emerald-50/80 via-white to-emerald-50/80 p-3 shadow-2xs font-serif transition-all">
                 <div className="flex items-center justify-between">
@@ -724,11 +755,11 @@ export function SessionsClient({
                             <button
                                 type="button"
                                 onClick={() => setIsActionModalOpen(false)}
-                                className="h-8 w-8 rounded-full bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 flex items-center justify-center font-bold transition-colors cursor-pointer border border-slate-200"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
                             >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
                             </button>
                         </div>
 
@@ -837,11 +868,11 @@ export function SessionsClient({
                             <button
                                 type="button"
                                 onClick={() => setDetailSession(null)}
-                                className="h-8 w-8 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 flex items-center justify-center font-bold transition-colors cursor-pointer"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
                             >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
                             </button>
                         </div>
 
@@ -1006,29 +1037,28 @@ export function SessionsClient({
                                                     });
                                                     return (
                                                         <>
-                                                <div>
-                                                    <p className={`text-xs font-bold ${netBalance < 0 && fishBuybackTotal > 0 ? "text-[#064E3B]" : "text-[#1A1A1A]"}`}>
-                                                        {balanceView.kind === "refund"
-                                                            ? (fishBuybackTotal > 0 ? "🐟 HỒ TRẢ LẠI TIỀN CHO KHÁCH (THU CÁ)" : "HỒ THỐI LẠI TIỀN CHO KHÁCH")
-                                                            : balanceView.kind === "due"
-                                                            ? "CẦN THU THÊM CỦA KHÁCH"
-                                                            : balanceView.label}
-                                                    </p>
-                                                    <p className="text-[10px] text-[#777777]">
-                                                        (Chi phí - Đã thu trước - Thu cá)
-                                                    </p>
-                                                </div>
-                                                {balanceView.showAmount && (
-                                                <span className={`text-base font-bold font-serif ${
-                                                    netBalance < 0
-                                                        ? (fishBuybackTotal > 0 ? "text-[#064E3B]" : "text-[#9E2A2B]")
-                                                        : "text-[#8C5C00]"
-                                                }`}>
-                                                    {netBalance < 0
-                                                        ? `-${formatVnd(Math.abs(netBalance))}`
-                                                        : `+${formatVnd(netBalance)}`}
-                                                </span>
-                                                )}
+                                                            <div>
+                                                                <p className={`text-xs font-bold ${netBalance < 0 && fishBuybackTotal > 0 ? "text-[#064E3B]" : "text-[#1A1A1A]"}`}>
+                                                                    {balanceView.kind === "refund"
+                                                                        ? (fishBuybackTotal > 0 ? "🐟 HỒ TRẢ LẠI TIỀN CHO KHÁCH (THU CÁ)" : "HỒ THỐI LẠI TIỀN CHO KHÁCH")
+                                                                        : balanceView.kind === "due"
+                                                                            ? "CẦN THU THÊM CỦA KHÁCH"
+                                                                            : balanceView.label}
+                                                                </p>
+                                                                <p className="text-[10px] text-[#777777]">
+                                                                    (Chi phí - Đã thu trước - Thu cá)
+                                                                </p>
+                                                            </div>
+                                                            {balanceView.showAmount && (
+                                                                <span className={`text-base font-bold font-serif ${netBalance < 0
+                                                                    ? (fishBuybackTotal > 0 ? "text-[#064E3B]" : "text-[#9E2A2B]")
+                                                                    : "text-[#8C5C00]"
+                                                                    }`}>
+                                                                    {netBalance < 0
+                                                                        ? `-${formatVnd(Math.abs(netBalance))}`
+                                                                        : `+${formatVnd(netBalance)}`}
+                                                                </span>
+                                                            )}
                                                         </>
                                                     );
                                                 })()}
@@ -1059,13 +1089,12 @@ export function SessionsClient({
                                             setDetailSession(null);
                                             setSettlementSessionId(targetId);
                                         }}
-                                        className={`mobile-pos-btn flex-1 py-2.5 flex items-center justify-center gap-1.5 font-bold transition-all ${
-                                            detailFin.netBalance < 0
-                                                ? "bg-[#C84B31] hover:bg-[#A33820] text-white shadow-sm"
-                                                : detailFin.netBalance === 0
+                                        className={`mobile-pos-btn flex-1 py-2.5 flex items-center justify-center gap-1.5 font-bold transition-all ${detailFin.netBalance < 0
+                                            ? "bg-[#C84B31] hover:bg-[#A33820] text-white shadow-sm"
+                                            : detailFin.netBalance === 0
                                                 ? "bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm"
                                                 : "mobile-pos-btn-primary"
-                                        }`}
+                                            }`}
                                     >
                                         <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                                             <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0 1 15.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 0 1 3 6H2.25m0 0H3m-1.5 0h1.5m0 0v10.5m0 0h1.5m-1.5 0H2.25m0 0a.75.75 0 0 0 .75.75h.75m10.5-12v.75a.75.75 0 0 1-.75.75h-.75m0 0h.75m-1.5 0h1.5m0 0v10.5m0 0h1.5m-1.5 0h-.75m0 0a.75.75 0 0 0 .75.75h.75M6 10.5h12m-12 3h12" />
@@ -1074,8 +1103,8 @@ export function SessionsClient({
                                             {detailFin.netBalance < 0
                                                 ? `Thối tiền ${formatVnd(Math.abs(detailFin.netBalance))} & In bill`
                                                 : detailFin.netBalance > 0
-                                                ? `Thu thêm ${formatVnd(detailFin.netBalance)} & In bill`
-                                                : "Hoàn tất & In bill"}
+                                                    ? `Thu thêm ${formatVnd(detailFin.netBalance)} & In bill`
+                                                    : "Hoàn tất & In bill"}
                                         </span>
                                     </button>
                                 );
@@ -1101,6 +1130,23 @@ export function SessionsClient({
                     }}
                 />
             )}
+            <QuickPettyCashModal
+                isOpen={isPettyCashModalOpen}
+                onClose={() => setIsPettyCashModalOpen(false)}
+                onSuccess={() => router.refresh()}
+            />
+
+            <ReasonConfirmModal
+                isOpen={isClearSampleModalOpen}
+                actionType="delete"
+                title="Xác nhận xóa vé câu mẫu"
+                description="Toàn bộ các vé câu mẫu trải nghiệm sẽ bị xóa khỏi danh sách phiên đang hoạt động."
+                confirmLabel="Đồng ý xóa"
+                isLoading={isClearingSample}
+                error={clearSampleError}
+                onCancel={() => setIsClearSampleModalOpen(false)}
+                onConfirm={confirmClearSampleSessions}
+            />
         </div>
     );
 }

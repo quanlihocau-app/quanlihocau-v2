@@ -237,12 +237,11 @@ export function AddProductModal({
                             type="button"
                             disabled={isSubmitting}
                             onClick={onClose}
-                            className="h-8 w-8 rounded-full border border-[#CCCCCC] bg-white flex items-center justify-center text-[#1A1A1A] hover:bg-[#F2F2F0] transition-colors cursor-pointer"
-                            aria-label="Đóng"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#CCCCCC] bg-white px-3 py-1.5 text-xs font-bold text-[#1A1A1A] hover:bg-[#F2F2F0] active:scale-95 transition-all cursor-pointer"
+                            aria-label="Quay lại"
                         >
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
+                            <span aria-hidden="true">←</span>
+                            <span>Quay lại</span>
                         </button>
                     </div>
 

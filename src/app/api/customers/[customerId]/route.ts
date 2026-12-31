@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { normalizeVietnamesePhone } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
 import {
@@ -18,6 +20,7 @@ const updateCustomerSchema = z.object({
         .max(100, "Tên khách hàng tối đa 100 ký tự")
         .optional(),
     phone: z.string().nullable().optional(),
+    reason: actionReasonSchema,
 });
 
 interface RouteParams {
@@ -121,6 +124,28 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 data: updateData,
             });
 
+            const meta = await readRequestMeta();
+            await writeStaffAudit(prisma, {
+                lakeId: tenantContext.lakeId,
+                entityType: "Customer",
+                entityId: customerId,
+                action: "CUSTOMER_UPDATED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: {
+                    name: existingCustomer.name,
+                    phoneNormalized: existingCustomer.phoneNormalized,
+                },
+                after: {
+                    name: updatedCustomer.name,
+                    phoneNormalized: updatedCustomer.phoneNormalized,
+                },
+                extra: { reason: parsed.data.reason },
+                ip: meta.ip,
+                userAgent: meta.userAgent,
+            }, { bestEffort: true });
+
             return NextResponse.json(updatedCustomer, { status: 200 });
         } catch (dbError: unknown) {
             if (
@@ -149,13 +174,21 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 }
 
-export async function DELETE(_request: Request, { params }: RouteParams) {
+export async function DELETE(request: Request, { params }: RouteParams) {
     try {
         const { customerId } = await params;
         const tenantContext = await requireTenantContext([
             Role.OWNER,
             Role.MANAGER,
         ]);
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
+                { status: 400 },
+            );
+        }
 
         const existingCustomer = await prisma.customer.findFirst({
             where: {
@@ -172,14 +205,34 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
             );
         }
 
+        const now = new Date();
         await prisma.customer.update({
             where: {
                 id: customerId,
             },
             data: {
-                deletedAt: new Date(),
+                deletedAt: now,
             },
         });
+
+        const meta = await readRequestMeta();
+        await writeStaffAudit(prisma, {
+            lakeId: tenantContext.lakeId,
+            entityType: "Customer",
+            entityId: customerId,
+            action: "CUSTOMER_DELETED",
+            createdBy: tenantContext.userId,
+            actorName: tenantContext.userName,
+            actorRole: tenantContext.role,
+            before: {
+                name: existingCustomer.name,
+                phoneNormalized: existingCustomer.phoneNormalized,
+            },
+            after: { deletedAt: now.toISOString() },
+            extra: { reason: reasonCheck.reason },
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+        }, { bestEffort: true });
 
         return NextResponse.json(
             { message: "Đã vô hiệu hóa khách hàng thành công." },

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -21,6 +23,7 @@ const uuidSchema = z.string().uuid({
 const patchMemberSchema = z.discriminatedUnion("action", [
     z.object({
         action: z.literal("DEACTIVATE"),
+        reason: actionReasonSchema,
     }),
     z.object({
         action: z.literal("RESET_PASSWORD"),
@@ -28,6 +31,7 @@ const patchMemberSchema = z.discriminatedUnion("action", [
             .string({ message: "Vui lòng nhập mật khẩu mới." })
             .min(4, "Mật khẩu mới phải từ 4 ký tự trở lên.")
             .max(128, "Mật khẩu tối đa 128 ký tự."),
+        reason: actionReasonSchema,
     }),
     z.object({
         action: z.literal("UPDATE_ROLE"),
@@ -35,6 +39,7 @@ const patchMemberSchema = z.discriminatedUnion("action", [
             message: "Vai trò chỉ được là NHÂN VIÊN (STAFF) hoặc QUẢN LÝ (MANAGER).",
         }),
         customRoleId: z.string().max(100).optional().nullable(),
+        reason: actionReasonSchema,
     }),
 ]);
 
@@ -112,7 +117,8 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 );
             }
 
-            const { role: requestedRole, customRoleId: requestedCustomRoleId } = parsed.data;
+            const { role: requestedRole, customRoleId: requestedCustomRoleId, reason } = parsed.data;
+            const requestMeta = await readRequestMeta();
             const currentConfig = await loadLakeRolePermissionsConfig(tenantContext.lakeId);
             const matchedCustomRole = requestedCustomRoleId
                 ? currentConfig.customRoles.find((r) => r.id === requestedCustomRoleId)
@@ -130,23 +136,28 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                     data: { sessionVersion: { increment: 1 } },
                 });
 
-                await tx.auditEvent.create({
-                    data: {
-                        lakeId: tenantContext.lakeId,
-                        entityType: "Membership",
-                        entityId: membership.id,
-                        action: "MEMBER_ROLE_UPDATED",
-                        payload: JSON.stringify({
-                            userId: membership.userId,
-                            name: membership.user.name,
-                            email: membership.user.email,
-                            previousRole: membership.role,
-                            newRole: targetRole,
-                            customRoleId: matchedCustomRole?.id ?? null,
-                            customRoleName: matchedCustomRole?.name ?? null,
-                        }),
-                        createdBy: tenantContext.userId,
+                await writeStaffAudit(tx, {
+                    lakeId: tenantContext.lakeId,
+                    entityType: "Membership",
+                    entityId: membership.id,
+                    action: "MEMBER_ROLE_UPDATED",
+                    createdBy: tenantContext.userId,
+                    actorName: tenantContext.userName,
+                    actorRole: tenantContext.role,
+                    before: { role: membership.role },
+                    after: { role: targetRole, customRoleName: matchedCustomRole?.name ?? null },
+                    extra: {
+                        reason,
+                        userId: membership.userId,
+                        name: membership.user.name,
+                        email: membership.user.email,
+                        previousRole: membership.role,
+                        newRole: targetRole,
+                        customRoleId: matchedCustomRole?.id ?? null,
+                        customRoleName: matchedCustomRole?.name ?? null,
                     },
+                    ip: requestMeta.ip,
+                    userAgent: requestMeta.userAgent,
                 });
             });
 
@@ -192,6 +203,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
             }
 
             const newPasswordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+            const requestMeta = await readRequestMeta();
             await prisma.$transaction(async (tx) => {
                 await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${membership.userId} FOR UPDATE`;
                 const user = await tx.user.findUniqueOrThrow({ where: { id: membership.userId }, include: { memberships: true } });
@@ -206,19 +218,24 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                     },
                 });
 
-                await tx.auditEvent.create({
-                    data: {
-                        lakeId: tenantContext.lakeId,
-                        entityType: "Membership",
-                        entityId: membership.id,
-                        action: "MEMBER_PASSWORD_RESET",
-                        payload: JSON.stringify({
-                            userId: membership.userId,
-                            name: membership.user.name,
-                            email: membership.user.email,
-                        }),
-                        createdBy: tenantContext.userId,
+                await writeStaffAudit(tx, {
+                    lakeId: tenantContext.lakeId,
+                    entityType: "Membership",
+                    entityId: membership.id,
+                    action: "MEMBER_PASSWORD_RESET",
+                    createdBy: tenantContext.userId,
+                    actorName: tenantContext.userName,
+                    actorRole: tenantContext.role,
+                    before: null,
+                    after: { passwordReset: true },
+                    extra: {
+                        reason: parsed.data.reason,
+                        userId: membership.userId,
+                        name: membership.user.name,
+                        email: membership.user.email,
                     },
+                    ip: requestMeta.ip,
+                    userAgent: requestMeta.userAgent,
                 });
             });
 
@@ -268,6 +285,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 
         // Soft-delete membership in transaction and record AuditEvent atomically
         const now = new Date();
+        const requestMeta = await readRequestMeta();
         const result = await prisma.$transaction(async (tx) => {
             const updateResult = await tx.membership.updateMany({
                 where: {
@@ -289,21 +307,30 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                     },
                 });
 
-                await tx.auditEvent.create({
-                    data: {
-                        lakeId: tenantContext.lakeId,
-                        entityType: "Membership",
-                        entityId: membership.id,
-                        action: "MEMBER_DEACTIVATED",
-                        payload: JSON.stringify({
-                            userId: membership.userId,
-                            name: membership.user.name,
-                            email: membership.user.email,
-                            role: membership.role,
-                            deactivatedAt: now.toISOString(),
-                        }),
-                        createdBy: tenantContext.userId,
+                await writeStaffAudit(tx, {
+                    lakeId: tenantContext.lakeId,
+                    entityType: "Membership",
+                    entityId: membership.id,
+                    action: "MEMBER_DEACTIVATED",
+                    createdBy: tenantContext.userId,
+                    actorName: tenantContext.userName,
+                    actorRole: tenantContext.role,
+                    before: {
+                        name: membership.user.name,
+                        email: membership.user.email,
+                        role: membership.role,
                     },
+                    after: { deactivatedAt: now.toISOString() },
+                    extra: {
+                        reason: parsed.data.reason,
+                        userId: membership.userId,
+                        name: membership.user.name,
+                        email: membership.user.email,
+                        role: membership.role,
+                        deactivatedAt: now.toISOString(),
+                    },
+                    ip: requestMeta.ip,
+                    userAgent: requestMeta.userAgent,
                 });
 
                 return {

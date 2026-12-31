@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 export interface FishTypeItem {
     id: string;
@@ -87,13 +88,13 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
         closeOnEscape: !editLoading,
     });
 
-    const { onBackdropClick: onDeactivateBackdropClick } = useModalDismiss({
-        isOpen: Boolean(deactivatingItem),
-        onClose: closeDeactivateModal,
-        closeOnEscape: !deactivateLoading,
-    });
+    const [pendingEditData, setPendingEditData] = useState<{
+        id: string;
+        name: string;
+        pricePerKg: number;
+    } | null>(null);
 
-    async function handleUpdate(e: React.FormEvent<HTMLFormElement>) {
+    function handleUpdate(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
         if (!editingItem) return;
 
@@ -118,17 +119,29 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
             return;
         }
 
+        setPendingEditData({
+            id: editingItem.id,
+            name: editName.trim(),
+            pricePerKg: numPrice,
+        });
+    }
+
+    async function confirmUpdate(reason: string) {
+        if (!pendingEditData) return;
+
         setEditLoading(true);
+        setEditError(null);
 
         try {
-            const res = await fetch(`/api/fish-types/${editingItem.id}`, {
+            const res = await fetch(`/api/fish-types/${pendingEditData.id}`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                    name: editName.trim(),
-                    pricePerKg: numPrice,
+                    name: pendingEditData.name,
+                    pricePerKg: pendingEditData.pricePerKg,
+                    reason,
                 }),
             });
 
@@ -139,6 +152,7 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
                 return;
             }
 
+            setPendingEditData(null);
             setEditingItem(null);
             router.refresh();
         } catch {
@@ -148,7 +162,7 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
         }
     }
 
-    async function handleConfirmDeactivate() {
+    async function handleConfirmDeactivate(reason: string) {
         if (!deactivatingItem) return;
 
         setDeactivateLoading(true);
@@ -157,6 +171,8 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
         try {
             const res = await fetch(`/api/fish-types/${deactivatingItem.id}`, {
                 method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
 
             const data = await res.json();
@@ -438,59 +454,37 @@ export function FishTypeList({ fishTypes, canManage }: FishTypeListProps) {
                 </div>
             )}
 
-            {/* Deactivate Confirm Modal (Flat, Clean, Confirmation) */}
-            {deactivatingItem && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 modal-backdrop-animate"
-                    onClick={onDeactivateBackdropClick}
-                >
-                    <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-sm space-y-4 modal-content-animate">
-                        <div className="flex items-start gap-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-rose-50 text-rose-600 border border-rose-200">
-                                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
-                                </svg>
-                            </div>
-                            <div className="space-y-1">
-                                <h3 className="text-base font-bold text-[#0f172a]">
-                                    Xác nhận ngừng dùng loại cá
-                                </h3>
-                                <p className="text-xs text-slate-600 leading-relaxed">
-                                    Bạn có chắc chắn muốn ngừng dùng loại cá <strong className="text-slate-900">&quot;{deactivatingItem.name}&quot;</strong> không?
-                                </p>
-                                <p className="text-[11px] text-slate-400">
-                                    Sau khi ngừng dùng, loại cá này sẽ không còn xuất hiện khi thu mua cá từ cần thủ. Dữ liệu lịch sử thu mua trước đây vẫn được giữ nguyên.
-                                </p>
-                            </div>
-                        </div>
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingEditData)}
+                actionType="edit"
+                title="Xác nhận sửa loại cá"
+                description={
+                    pendingEditData
+                        ? `Lưu thay đổi cho loại cá "${pendingEditData.name}".`
+                        : undefined
+                }
+                confirmLabel="Đồng ý lưu"
+                isLoading={editLoading}
+                error={editError}
+                onCancel={() => setPendingEditData(null)}
+                onConfirm={confirmUpdate}
+            />
 
-                        {deactivateError && (
-                            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                                <span>{deactivateError}</span>
-                            </div>
-                        )}
-
-                        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-slate-100">
-                            <button
-                                type="button"
-                                disabled={deactivateLoading}
-                                onClick={closeDeactivateModal}
-                                className="flex min-h-11 sm:min-h-9.5 h-11 sm:h-9 items-center justify-center rounded-md border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-                            >
-                                Giữ lại
-                            </button>
-                            <button
-                                type="button"
-                                disabled={deactivateLoading}
-                                onClick={handleConfirmDeactivate}
-                                className="flex min-h-11 sm:min-h-9.5 h-11 sm:h-9 items-center justify-center gap-2 rounded-md bg-rose-600 px-5 text-xs font-bold uppercase tracking-wider text-white hover:bg-rose-700 transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                                {deactivateLoading ? "Đang xử lý…" : "Ngừng dùng"}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <ReasonConfirmModal
+                isOpen={Boolean(deactivatingItem)}
+                actionType="delete"
+                title="Xác nhận ngừng dùng loại cá"
+                description={
+                    deactivatingItem
+                        ? `Ngừng dùng loại cá "${deactivatingItem.name}". Loại cá này sẽ không còn xuất hiện khi thu mua cá từ cần thủ. Dữ liệu lịch sử thu mua trước đây vẫn được giữ nguyên.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={deactivateLoading}
+                error={deactivateError}
+                onCancel={closeDeactivateModal}
+                onConfirm={handleConfirmDeactivate}
+            />
         </div>
     );
 }

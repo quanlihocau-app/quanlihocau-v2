@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 
@@ -153,18 +154,39 @@ export function ProductList({ products, canManage }: ProductListProps) {
             };
         }
 
+        setPendingEditPayload({
+            productId: editingProduct.id,
+            productName: editingProduct.name,
+            body: {
+                name: editName.trim(),
+                priceVnd: numPrice,
+                ...(stockPayload ?? {}),
+            },
+        });
+    }
+
+    const [pendingEditPayload, setPendingEditPayload] = useState<{
+        productId: string;
+        productName: string;
+        body: Record<string, unknown>;
+    } | null>(null);
+    const [pendingDeactivateProduct, setPendingDeactivateProduct] = useState<ProductItem | null>(null);
+    const [deactivateError, setDeactivateError] = useState<string | null>(null);
+
+    async function confirmUpdateProduct(reason: string) {
+        if (!pendingEditPayload) return;
         setEditLoading(true);
+        setEditError(null);
 
         try {
-            const res = await fetch(`/api/products/${editingProduct.id}`, {
+            const res = await fetch(`/api/products/${pendingEditPayload.productId}`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                    name: editName.trim(),
-                    priceVnd: numPrice,
-                    ...(stockPayload ?? {}),
+                    ...pendingEditPayload.body,
+                    reason,
                 }),
             });
 
@@ -175,6 +197,7 @@ export function ProductList({ products, canManage }: ProductListProps) {
                 return;
             }
 
+            setPendingEditPayload(null);
             setEditingProduct(null);
             router.refresh();
         } catch {
@@ -184,32 +207,34 @@ export function ProductList({ products, canManage }: ProductListProps) {
         }
     }
 
-    async function handleDeactivate(prod: ProductItem) {
-        const confirmed = window.confirm(
-            `Bạn có chắc chắn muốn vô hiệu hóa sản phẩm "${prod.name}" (SKU: ${
-                prod.sku || "N/A"
-            }) không?\n\nSau khi vô hiệu hóa, sản phẩm sẽ không còn xuất hiện trong danh mục bán hàng.`,
-        );
+    function handleDeactivate(prod: ProductItem) {
+        setDeactivateError(null);
+        setPendingDeactivateProduct(prod);
+    }
 
-        if (!confirmed) return;
-
-        setDeactivatingId(prod.id);
+    async function confirmDeactivateProduct(reason: string) {
+        if (!pendingDeactivateProduct) return;
+        setDeactivatingId(pendingDeactivateProduct.id);
+        setDeactivateError(null);
 
         try {
-            const res = await fetch(`/api/products/${prod.id}`, {
+            const res = await fetch(`/api/products/${pendingDeactivateProduct.id}`, {
                 method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
 
             const data = await res.json();
 
             if (!res.ok) {
-                alert(data.error || "Không thể vô hiệu hóa sản phẩm.");
+                setDeactivateError(data.error || "Không thể vô hiệu hóa sản phẩm.");
                 return;
             }
 
+            setPendingDeactivateProduct(null);
             router.refresh();
         } catch {
-            alert("Lỗi kết nối mạng, vui lòng thử lại sau.");
+            setDeactivateError("Lỗi kết nối mạng, vui lòng thử lại sau.");
         } finally {
             setDeactivatingId(null);
         }
@@ -617,6 +642,42 @@ export function ProductList({ products, canManage }: ProductListProps) {
                     </div>
                 </div>
             )}
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingEditPayload)}
+                actionType="edit"
+                title="Xác nhận sửa sản phẩm"
+                description={
+                    pendingEditPayload
+                        ? `Lưu thay đổi cho sản phẩm "${pendingEditPayload.productName}".`
+                        : undefined
+                }
+                defaultReason={editStockReason}
+                confirmLabel="Đồng ý lưu"
+                isLoading={editLoading}
+                error={editError}
+                onCancel={() => setPendingEditPayload(null)}
+                onConfirm={confirmUpdateProduct}
+            />
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingDeactivateProduct)}
+                actionType="delete"
+                title="Xác nhận xóa / vô hiệu hóa sản phẩm"
+                description={
+                    pendingDeactivateProduct
+                        ? `Vô hiệu hóa sản phẩm "${pendingDeactivateProduct.name}" (SKU: ${pendingDeactivateProduct.sku || "N/A"}). Sản phẩm sẽ không còn xuất hiện khi bán hàng.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={deactivatingId !== null}
+                error={deactivateError}
+                onCancel={() => {
+                    setPendingDeactivateProduct(null);
+                    setDeactivateError(null);
+                }}
+                onConfirm={confirmDeactivateProduct}
+            />
         </div>
     );
 }

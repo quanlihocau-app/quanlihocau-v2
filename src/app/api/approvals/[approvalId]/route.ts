@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Role } from "@/generated/prisma/client";
+import { validateActionReason } from "@/lib/action-reason";
 import { prisma } from "@/lib/prisma";
 import { requireTenantContext } from "@/lib/tenant";
 
@@ -25,6 +26,13 @@ export async function POST(request: Request, { params }: RouteParams) {
     }
 
     const { action, reviewNote } = parsed.data;
+
+    if (action === "REJECT") {
+      const reasonCheck = validateActionReason(reviewNote);
+      if (!reasonCheck.ok) {
+        return NextResponse.json({ error: reasonCheck.error }, { status: 400 });
+      }
+    }
 
     const approval = await prisma.approvalRequest.findFirst({
       where: { id: approvalId, lakeId: tenantContext.lakeId },

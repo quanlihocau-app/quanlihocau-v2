@@ -623,6 +623,25 @@ export function SalesPos({ activeSessions }: SalesPosProps) {
                     onClick={onSuccessModalBackdropClick}
                 >
                     <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl border border-[#E3E8E3] space-y-4 text-center modal-content-animate">
+                        <div className="flex items-center justify-between -mt-1">
+                            <button
+                                type="button"
+                                onClick={() => setSuccessModal(null)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#E3E8E3] bg-[#F7F9F5] px-3 py-1.5 text-xs font-bold text-[#1B3B2B] hover:bg-[#E8F3E5] active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
+                            >
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSuccessModal(null)}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E3E8E3] bg-white text-[#66716A] hover:bg-[#F7F9F5] hover:text-[#17201A] cursor-pointer"
+                                aria-label="Đóng"
+                            >
+                                ✕
+                            </button>
+                        </div>
                         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#EBF6ED] text-[#3E9B4F]">
                             <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />

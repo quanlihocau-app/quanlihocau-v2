@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
 import { PaymentDirection, PaymentMethod } from "@/generated/prisma/enums";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 export interface PaymentItem {
     id: string;
@@ -51,6 +52,8 @@ export function PaymentHistory({
     const [isOpen, setIsOpen] = useState(false);
     const [loadingPaymentId, setLoadingPaymentId] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [pendingReverse, setPendingReverse] = useState<{ id: string; amountVnd: number } | null>(null);
+    const [reverseError, setReverseError] = useState<string | null>(null);
 
     const router = useRouter();
     // Maintain idempotency keys per payment across network retries
@@ -67,15 +70,9 @@ export function PaymentHistory({
             .map((p) => p.reversalOfId as string),
     );
 
-    const handleReverse = async (paymentId: string, amountVnd: number) => {
-        const confirmed = window.confirm(
-            `Xác nhận hoàn tác khoản thanh toán ${formatVnd(amountVnd)}?\nThao tác này sẽ tạo một bản ghi chi ra và tính lại trạng thái hóa đơn.`,
-        );
-        if (!confirmed) {
-            return;
-        }
-
+    const handleReverse = async (paymentId: string, reason: string) => {
         setErrorMessage(null);
+        setReverseError(null);
         setLoadingPaymentId(paymentId);
 
         // Generate and persist idempotency key if not already generated for this payment
@@ -91,20 +88,22 @@ export function PaymentHistory({
                     "Content-Type": "application/json",
                     "Idempotency-Key": idempotencyKey,
                 },
+                body: JSON.stringify({ reason }),
             });
 
             const data = await response.json();
 
             if (!response.ok) {
-                setErrorMessage(data.error || "Hoàn tác thanh toán thất bại.");
+                setReverseError(data.error || "Hoàn tác thanh toán thất bại.");
                 return;
             }
 
             // On success, remove the used idempotency key and refresh the page
             delete idempotencyKeysRef.current[paymentId];
+            setPendingReverse(null);
             router.refresh();
         } catch {
-            setErrorMessage("Lỗi kết nối mạng khi hoàn tác thanh toán. Bạn có thể bấm hoàn tác lại.");
+            setReverseError("Lỗi kết nối mạng khi hoàn tác thanh toán. Bạn có thể bấm hoàn tác lại.");
         } finally {
             setLoadingPaymentId(null);
         }
@@ -141,13 +140,12 @@ export function PaymentHistory({
                                 >
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         <span
-                                            className={`font-semibold ${
-                                                isIncoming
-                                                    ? isAlreadyReversed
-                                                        ? "text-slate-500 line-through"
-                                                        : "text-emerald-700"
-                                                    : "text-rose-700"
-                                            }`}
+                                            className={`font-semibold ${isIncoming
+                                                ? isAlreadyReversed
+                                                    ? "text-slate-500 line-through"
+                                                    : "text-emerald-700"
+                                                : "text-rose-700"
+                                                }`}
                                         >
                                             {isIncoming ? "+" : "−"}
                                             {formatVnd(p.amountVnd)}
@@ -181,12 +179,13 @@ export function PaymentHistory({
                                                 <button
                                                     type="button"
                                                     disabled={loadingPaymentId === p.id}
-                                                    onClick={() =>
-                                                        handleReverse(
-                                                            p.id,
-                                                            p.amountVnd,
-                                                        )
-                                                    }
+                                                    onClick={() => {
+                                                        setReverseError(null);
+                                                        setPendingReverse({
+                                                            id: p.id,
+                                                            amountVnd: p.amountVnd,
+                                                        });
+                                                    }}
                                                     className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
                                                 >
                                                     {loadingPaymentId === p.id
@@ -201,6 +200,28 @@ export function PaymentHistory({
                     </ul>
                 </div>
             )}
+            <ReasonConfirmModal
+                isOpen={pendingReverse !== null}
+                actionType="cancel"
+                title="Xác nhận hoàn tác thanh toán"
+                description={
+                    pendingReverse
+                        ? `Hoàn tác khoản thanh toán ${formatVnd(pendingReverse.amountVnd)}. Thao tác này sẽ tạo bản ghi chi ra và tính lại trạng thái hóa đơn.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý hoàn tác"
+                isLoading={loadingPaymentId !== null}
+                error={reverseError}
+                onCancel={() => {
+                    setPendingReverse(null);
+                    setReverseError(null);
+                }}
+                onConfirm={(reason) => {
+                    if (pendingReverse) {
+                        return handleReverse(pendingReverse.id, reason);
+                    }
+                }}
+            />
         </div>
     );
 }

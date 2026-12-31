@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { clearCatalogCache } from "@/lib/query-client";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 interface AccessibleLake {
     id: string;
@@ -69,6 +70,13 @@ export function AccountSettingsModal({
     const [newBranchPhone, setNewBranchPhone] = useState("");
     const [includeExistingStaff, setIncludeExistingStaff] = useState(true);
     const [switchingLakeId, setSwitchingLakeId] = useState<string | null>(null);
+    const [pendingEditAction, setPendingEditAction] = useState<{
+        title: string;
+        description: string;
+        confirmLabel: string;
+        run: (reason: string) => Promise<void>;
+    } | null>(null);
+    const [confirmModalError, setConfirmModalError] = useState<string | null>(null);
 
     const isLoading = isOpen && !accountData;
 
@@ -194,48 +202,56 @@ export function AccountSettingsModal({
     };
 
     // Handle Change Lake Name
-    const handleChangeLakeName = async (e: React.FormEvent) => {
+    const handleChangeLakeName = (e: React.FormEvent) => {
         e.preventDefault();
         setMessage(null);
         if (!lakeNameInput.trim()) {
             setMessage({ type: "error", text: "Vui lòng nhập tên hồ câu." });
             return;
         }
-
-        setIsSubmitting(true);
-        try {
-            const res = await fetch("/api/me/change-lake-name", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: lakeNameInput.trim() }),
-            });
-            const data = await res.json();
-            if (!res.ok) {
-                setMessage({ type: "error", text: data.error || "Không thể đổi tên hồ." });
-            } else {
-                setMessage({ type: "success", text: "Đổi tên hồ thành công!" });
-                if (onLakeNameChange) onLakeNameChange(lakeNameInput.trim());
-                if (accountData) {
-                    setAccountData({
-                        ...accountData,
-                        lake: { ...accountData.lake, name: lakeNameInput.trim() },
+        setConfirmModalError(null);
+        setPendingEditAction({
+            title: "Xác nhận đổi tên hồ câu",
+            description: `Đổi tên hồ thành "${lakeNameInput.trim()}".`,
+            confirmLabel: "Đồng ý đổi tên",
+            run: async (reason) => {
+                setIsSubmitting(true);
+                try {
+                    const res = await fetch("/api/me/change-lake-name", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: lakeNameInput.trim(), reason }),
                     });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        setConfirmModalError(data.error || "Không thể đổi tên hồ.");
+                    } else {
+                        setPendingEditAction(null);
+                        setMessage({ type: "success", text: "Đổi tên hồ thành công!" });
+                        if (onLakeNameChange) onLakeNameChange(lakeNameInput.trim());
+                        if (accountData) {
+                            setAccountData({
+                                ...accountData,
+                                lake: { ...accountData.lake, name: lakeNameInput.trim() },
+                            });
+                        }
+                        setTimeout(() => {
+                            setActiveView("MENU");
+                            setMessage(null);
+                            router.refresh();
+                        }, 1200);
+                    }
+                } catch {
+                    setConfirmModalError("Lỗi kết nối mạng, vui lòng thử lại.");
+                } finally {
+                    setIsSubmitting(false);
                 }
-                setTimeout(() => {
-                    setActiveView("MENU");
-                    setMessage(null);
-                    router.refresh();
-                }, 1200);
-            }
-        } catch {
-            setMessage({ type: "error", text: "Lỗi kết nối mạng, vui lòng thử lại." });
-        } finally {
-            setIsSubmitting(false);
-        }
+            },
+        });
     };
 
     // Handle Change Password
-    const handleChangePassword = async (e: React.FormEvent) => {
+    const handleChangePassword = (e: React.FormEvent) => {
         e.preventDefault();
         setMessage(null);
 
@@ -248,35 +264,44 @@ export function AccountSettingsModal({
             return;
         }
 
-        setIsSubmitting(true);
-        try {
-            const res = await fetch("/api/me/change-password", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ currentPassword, newPassword }),
-            });
-            const data = await res.json();
-            if (!res.ok) {
-                setMessage({ type: "error", text: data.error || "Không thể đổi mật khẩu." });
-            } else {
-                setMessage({ type: "success", text: "Đổi mật khẩu thành công!" });
-                setCurrentPassword("");
-                setNewPassword("");
-                setConfirmPassword("");
-                setTimeout(() => {
-                    setActiveView("MENU");
-                    setMessage(null);
-                }, 1500);
-            }
-        } catch {
-            setMessage({ type: "error", text: "Lỗi kết nối mạng, vui lòng thử lại." });
-        } finally {
-            setIsSubmitting(false);
-        }
+        setConfirmModalError(null);
+        setPendingEditAction({
+            title: "Xác nhận đổi mật khẩu",
+            description: "Đổi mật khẩu đăng nhập tài khoản. Các thiết bị khác sẽ được đăng xuất an toàn.",
+            confirmLabel: "Đồng ý đổi mật khẩu",
+            run: async (reason) => {
+                setIsSubmitting(true);
+                try {
+                    const res = await fetch("/api/me/change-password", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ currentPassword, newPassword, reason }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        setConfirmModalError(data.error || "Không thể đổi mật khẩu.");
+                    } else {
+                        setPendingEditAction(null);
+                        setMessage({ type: "success", text: "Đổi mật khẩu thành công!" });
+                        setCurrentPassword("");
+                        setNewPassword("");
+                        setConfirmPassword("");
+                        setTimeout(() => {
+                            setActiveView("MENU");
+                            setMessage(null);
+                        }, 1500);
+                    }
+                } catch {
+                    setConfirmModalError("Lỗi kết nối mạng, vui lòng thử lại.");
+                } finally {
+                    setIsSubmitting(false);
+                }
+            },
+        });
     };
 
     // Handle Change Phone
-    const handleChangePhone = async (e: React.FormEvent) => {
+    const handleChangePhone = (e: React.FormEvent) => {
         e.preventDefault();
         setMessage(null);
 
@@ -285,37 +310,46 @@ export function AccountSettingsModal({
             return;
         }
 
-        setIsSubmitting(true);
-        try {
-            const res = await fetch("/api/me/change-phone", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ phone: phoneInput.trim() }),
-            });
-            const data = await res.json();
-            if (!res.ok) {
-                setMessage({ type: "error", text: data.error || "Không thể đổi số điện thoại." });
-            } else {
-                setMessage({ type: "success", text: "Cập nhật số điện thoại thành công!" });
-                if (onPhoneChange && data.phone) onPhoneChange(data.phone);
-                if (accountData) {
-                    setAccountData({
-                        ...accountData,
-                        user: { ...accountData.user, phone: data.phone },
-                        lake: { ...accountData.lake, contactPhone: data.phone },
+        setConfirmModalError(null);
+        setPendingEditAction({
+            title: "Xác nhận đổi số điện thoại",
+            description: `Cập nhật số điện thoại liên hệ thành "${phoneInput.trim()}".`,
+            confirmLabel: "Đồng ý cập nhật",
+            run: async (reason) => {
+                setIsSubmitting(true);
+                try {
+                    const res = await fetch("/api/me/change-phone", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ phone: phoneInput.trim(), reason }),
                     });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        setConfirmModalError(data.error || "Không thể đổi số điện thoại.");
+                    } else {
+                        setPendingEditAction(null);
+                        setMessage({ type: "success", text: "Cập nhật số điện thoại thành công!" });
+                        if (onPhoneChange && data.phone) onPhoneChange(data.phone);
+                        if (accountData) {
+                            setAccountData({
+                                ...accountData,
+                                user: { ...accountData.user, phone: data.phone },
+                                lake: { ...accountData.lake, contactPhone: data.phone },
+                            });
+                        }
+                        setTimeout(() => {
+                            setActiveView("MENU");
+                            setMessage(null);
+                            router.refresh();
+                        }, 1200);
+                    }
+                } catch {
+                    setConfirmModalError("Lỗi kết nối mạng, vui lòng thử lại.");
+                } finally {
+                    setIsSubmitting(false);
                 }
-                setTimeout(() => {
-                    setActiveView("MENU");
-                    setMessage(null);
-                    router.refresh();
-                }, 1200);
-            }
-        } catch {
-            setMessage({ type: "error", text: "Lỗi kết nối mạng, vui lòng thử lại." });
-        } finally {
-            setIsSubmitting(false);
-        }
+            },
+        });
     };
 
     // Handle Revoke All Sessions
@@ -908,6 +942,25 @@ export function AccountSettingsModal({
                     )}
                 </div>
             </div>
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingEditAction)}
+                actionType="edit"
+                title={pendingEditAction?.title ?? "Xác nhận sửa thông tin"}
+                description={pendingEditAction?.description}
+                confirmLabel={pendingEditAction?.confirmLabel ?? "Đồng ý"}
+                isLoading={isSubmitting}
+                error={confirmModalError}
+                onCancel={() => {
+                    setPendingEditAction(null);
+                    setConfirmModalError(null);
+                }}
+                onConfirm={(reason) => {
+                    if (pendingEditAction) {
+                        return pendingEditAction.run(reason);
+                    }
+                }}
+            />
         </div>
     );
 }

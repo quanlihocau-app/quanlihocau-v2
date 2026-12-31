@@ -6,6 +6,8 @@ import {
     PaymentDirection,
     Role,
 } from "@/generated/prisma/client";
+import { parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { syncInvoiceTotals } from "@/lib/invoice-totals";
 import { prisma } from "@/lib/prisma";
 import {
@@ -59,8 +61,18 @@ export async function POST(request: Request, { params }: RouteParams) {
         }
         const idempotencyKey = parsedKey.data;
 
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
+                { status: 400 },
+            );
+        }
+        const actionReason = reasonCheck.reason;
+
         // 3. Require RBAC tenant context: Only OWNER and MANAGER allowed
         const tenantContext = await requireTenantContext(ALLOWED_ROLES);
+        const requestMeta = await readRequestMeta();
 
         // 4. Retry loop for Serializable isolation conflicts (P2034)
         for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -163,21 +175,34 @@ export async function POST(request: Request, { params }: RouteParams) {
                         const newStatus = synced?.status ?? InvoiceStatus.DRAFT;
 
                         // h. Create AuditEvent
-                        await tx.auditEvent.create({
-                            data: {
-                                lakeId: tenantContext.lakeId,
-                                entityType: "Payment",
-                                entityId: reversalPayment.id,
-                                action: "PAYMENT_REVERSED",
-                                payload: JSON.stringify({
-                                    originalPaymentId: originalPayment.id,
-                                    invoiceId: originalPayment.invoiceId,
-                                    amountVnd: originalPayment.amountVnd,
-                                    method: originalPayment.method,
-                                    newInvoiceStatus: newStatus,
-                                }),
-                                createdBy: tenantContext.userId,
+                        await writeStaffAudit(tx, {
+                            lakeId: tenantContext.lakeId,
+                            entityType: "Payment",
+                            entityId: reversalPayment.id,
+                            action: "PAYMENT_REVERSED",
+                            createdBy: tenantContext.userId,
+                            actorName: tenantContext.userName,
+                            actorRole: tenantContext.role,
+                            before: {
+                                paymentId: originalPayment.id,
+                                amountVnd: originalPayment.amountVnd,
+                                method: originalPayment.method,
+                                invoiceStatus: invoice.status,
                             },
+                            after: {
+                                reversalPaymentId: reversalPayment.id,
+                                invoiceStatus: newStatus,
+                            },
+                            extra: {
+                                reason: actionReason,
+                                originalPaymentId: originalPayment.id,
+                                invoiceId: originalPayment.invoiceId,
+                                amountVnd: originalPayment.amountVnd,
+                                method: originalPayment.method,
+                                newInvoiceStatus: newStatus,
+                            },
+                            ip: requestMeta.ip,
+                            userAgent: requestMeta.userAgent,
                         });
 
                         return {

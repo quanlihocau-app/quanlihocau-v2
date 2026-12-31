@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
+import { recordFraudAlert } from "@/lib/fraud-alerts";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -33,6 +35,7 @@ const updatePackageSchema = z.object({
         .int("Giá quá giờ phải là số nguyên")
         .min(0, "Giá quá giờ không được âm")
         .optional(),
+    reason: actionReasonSchema,
 });
 
 interface RouteParams {
@@ -81,11 +84,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
             );
         }
 
+        const { reason, ...packageData } = parsed.data;
         const updatedPackage = await prisma.package.update({
             where: {
                 id: packageId,
             },
-            data: parsed.data,
+            data: packageData,
         });
 
         const meta = await readRequestMeta();
@@ -109,9 +113,37 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 priceVnd: updatedPackage.priceVnd,
                 overtimeHourlyVnd: updatedPackage.overtimeHourlyVnd,
             },
+            extra: { reason },
             ip: meta.ip,
             userAgent: meta.userAgent,
         }, { bestEffort: true });
+
+        // Fraud Alert #3: MANUAL_PRICE_REDUCED (RED)
+        if (
+            (packageData.priceVnd !== undefined && packageData.priceVnd < existingPackage.priceVnd) ||
+            (packageData.durationMinutes !== undefined && packageData.durationMinutes < existingPackage.durationMinutes)
+        ) {
+            await recordFraudAlert(
+                prisma,
+                {
+                    lakeId: tenantContext.lakeId,
+                    actorId: tenantContext.userId,
+                    actorName: tenantContext.userName,
+                    type: "MANUAL_PRICE_REDUCED",
+                    severity: "RED",
+                    message: `${tenantContext.userName} sửa giảm gói câu "${existingPackage.name}" (giá: ${new Intl.NumberFormat("vi-VN").format(existingPackage.priceVnd)}đ → ${new Intl.NumberFormat("vi-VN").format(updatedPackage.priceVnd)}đ). Lý do: "${reason}".`,
+                    metadata: {
+                        packageId,
+                        oldPriceVnd: existingPackage.priceVnd,
+                        newPriceVnd: updatedPackage.priceVnd,
+                        oldDurationMinutes: existingPackage.durationMinutes,
+                        newDurationMinutes: updatedPackage.durationMinutes,
+                        reason,
+                    },
+                },
+                { bestEffort: true },
+            );
+        }
 
         return NextResponse.json(updatedPackage, { status: 200 });
     } catch (error) {
@@ -125,13 +157,21 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 }
 
-export async function DELETE(_request: Request, { params }: RouteParams) {
+export async function DELETE(request: Request, { params }: RouteParams) {
     try {
         const { packageId } = await params;
         const tenantContext = await requireTenantContext([
             Role.OWNER,
             Role.MANAGER,
         ]);
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
+                { status: 400 },
+            );
+        }
 
         const existingPackage = await prisma.package.findFirst({
             where: {
@@ -175,7 +215,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
                 deletedAt: new Date().toISOString(),
             },
             extra: {
-                reason: "Vô hiệu hóa / Xóa gói câu",
+                reason: reasonCheck.reason,
             },
             ip: meta.ip,
             userAgent: meta.userAgent,

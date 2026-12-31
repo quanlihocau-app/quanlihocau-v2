@@ -620,6 +620,21 @@ const tenantModule = {
     AuthenticationError: class extends Error { }, ForbiddenError: class extends Error { },
 };
 const moneyModule = loadModule("../src/lib/money.ts", {});
+const actionReasonModule = loadModule("../src/lib/action-reason.ts", { zod: { z } });
+const fraudAlertsStub = {
+    getPondAlertSettings: async () => ({
+        allowStaffViewExpectedCash: false,
+        cashDiffThresholdVnd: 10000,
+        itemRemoveMinutesThreshold: 5,
+        itemRemoveAmountThresholdVnd: 50000,
+        fishBuybackMaxKg: 5,
+        zeroCloseMinutesThreshold: 10,
+        operatingStartHour: 5,
+        operatingEndHour: 23,
+    }),
+    recordFraudAlert: async () => {},
+    shouldTriggerZeroQuickClose: () => false,
+};
 const invoiceTotals = loadModule("../src/lib/invoice-totals.ts", { "@/lib/money": moneyModule });
 function routeModule(path, prisma) {
     return loadModule(path, {
@@ -627,6 +642,13 @@ function routeModule(path, prisma) {
         "@/generated/prisma/client": { Role: roles, SessionStatus: sessionStatuses, InvoiceStatus: invoiceStatuses, Prisma: {} },
         "@/lib/prisma": { prisma }, "@/lib/tenant": tenantModule,
         "@/lib/money": moneyModule,
+        "@/lib/action-reason": actionReasonModule,
+        "@/lib/fraud-alerts": fraudAlertsStub,
+        "@/lib/pos/shift-ledger": {
+            getOrCreateOpenShift: async () => ({ id: "shift-1" }),
+            recordShiftTransaction: async () => null,
+        },
+        bcryptjs: { compare: async () => false },
         "@/lib/invoice-totals": invoiceTotals,
         "@/lib/audit-log": {
             readRequestMeta: async () => ({ ip: null, userAgent: null }),

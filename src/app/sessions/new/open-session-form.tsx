@@ -2273,6 +2273,29 @@ export function OpenSessionForm({
                     onClick={onConfirmBackdropClick}
                 >
                     <div className="relative my-auto w-full max-w-md rounded-[28px] bg-white border border-[#E3E8E3] shadow-2xl p-5 flex flex-col max-h-[90dvh] overflow-y-auto space-y-4 modal-content-animate">
+                        {/* Top Back Bar */}
+                        <div className="flex items-center justify-between -mt-1">
+                            <button
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={() => setIsConfirmModalOpen(false)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#E3E8E3] bg-[#F7F9F5] px-3 py-1.5 text-xs font-bold text-[#1B3B2B] hover:bg-[#E8F3E5] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                                aria-label="Quay lại chỉnh sửa"
+                            >
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={() => setIsConfirmModalOpen(false)}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E3E8E3] bg-white text-[#66716A] hover:bg-[#F7F9F5] hover:text-[#17201A] transition-colors cursor-pointer disabled:opacity-50"
+                                aria-label="Đóng"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
                         {/* Header */}
                         <div className="text-center space-y-1">
                             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F3E5] text-[#246B38] text-xs font-bold uppercase tracking-wider">
@@ -2552,11 +2575,11 @@ export function OpenSessionForm({
                                     setIsCheckoutModalOpen(false);
                                     setIsConfirmModalOpen(true);
                                 }}
-                                className="rounded-full p-1.5 text-[#66716A] hover:bg-[#F7F9F5] hover:text-[#17201A] transition-colors"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E3E8E3] bg-[#F7F9F5] px-3 py-1.5 text-xs font-bold text-[#1B3B2B] hover:bg-[#E8F3E5] active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
                             >
-                                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
                             </button>
                         </div>
 

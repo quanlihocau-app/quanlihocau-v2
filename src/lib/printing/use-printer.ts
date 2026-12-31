@@ -10,6 +10,7 @@ import {
     PrinterStatus,
     PrinterTemplateConfig,
     SessionTicketData,
+    ShiftHandoverSlipData,
 } from "./types";
 
 export function usePrinter() {
@@ -69,5 +70,7 @@ export function usePrinter() {
             printManager.printSessionTicket(data, options),
         printPaymentReceipt: (data: PaymentReceiptData, options?: { jobId?: string; manual?: boolean }) =>
             printManager.printPaymentReceipt(data, options),
+        printShiftHandoverSlip: (data: ShiftHandoverSlipData, options?: { jobId?: string; manual?: boolean }) =>
+            printManager.printShiftHandoverSlip(data, options),
     };
 }

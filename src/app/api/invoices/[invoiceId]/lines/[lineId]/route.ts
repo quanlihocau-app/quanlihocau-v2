@@ -6,7 +6,13 @@ import {
     Prisma,
     Role,
 } from "@/generated/prisma/client";
+import { parseActionReasonFromRequest } from "@/lib/action-reason";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
+import {
+    getPondAlertSettings,
+    recordFraudAlert,
+    shouldTriggerItemRemovedAlert,
+} from "@/lib/fraud-alerts";
 import { syncInvoiceTotals } from "@/lib/invoice-totals";
 import { prisma } from "@/lib/prisma";
 import {
@@ -119,6 +125,15 @@ export async function DELETE(request: Request, { params }: RouteParams) {
             );
         }
         const idempotencyKey = parsedKey.data;
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
+                { status: 400 },
+            );
+        }
+        const actionReason = reasonCheck.reason;
         const currentRequestIdentity: RemoveLineRequestIdentity = {
             invoiceId,
             lineId,
@@ -237,7 +252,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
                                 lakeId: tenantContext.lakeId,
                                 productId,
                                 quantity: lineQuantity,
-                                reason: `Hoàn kho do gỡ dòng khỏi hóa đơn #${invoice.id.slice(0, 8)}`,
+                                reason: `Hoàn kho do gỡ dòng khỏi hóa đơn #${invoice.id.slice(0, 8)} (${actionReason})`,
                                 createdBy: tenantContext.userId,
                             },
                         });
@@ -260,6 +275,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
                             },
                             after: { totalAmountVnd: newTotalAmountVnd },
                             extra: {
+                                reason: actionReason,
                                 lineId: line.id,
                                 productId,
                                 productName: line.name,
@@ -270,6 +286,41 @@ export async function DELETE(request: Request, { params }: RouteParams) {
                             ip: requestMeta.ip,
                             userAgent: requestMeta.userAgent,
                         });
+
+                        // Fraud Alert #2: ITEM_REMOVED (RED)
+                        const alertSettings = await getPondAlertSettings(tenantContext.lakeId, tx);
+                        const elapsedMinutes = Math.max(
+                            0,
+                            Math.round((Date.now() - line.createdAt.getTime()) / 60000),
+                        );
+                        if (
+                            shouldTriggerItemRemovedAlert(
+                                { elapsedMinutes, removedAmountVnd: line.totalVnd },
+                                alertSettings,
+                            )
+                        ) {
+                            await recordFraudAlert(
+                                tx,
+                                {
+                                    lakeId: tenantContext.lakeId,
+                                    ticketId: invoice.fishingSessionId ?? invoice.id,
+                                    actorId: tenantContext.userId,
+                                    actorName: tenantContext.userName,
+                                    type: "ITEM_REMOVED",
+                                    severity: "RED",
+                                    message: `${tenantContext.userName} xóa món "${line.name}" (${new Intl.NumberFormat("vi-VN").format(line.totalVnd)}đ) sau ${elapsedMinutes} phút. Lý do: "${actionReason}".`,
+                                    metadata: {
+                                        invoiceId: invoice.id,
+                                        lineId: line.id,
+                                        productName: line.name,
+                                        amountVnd: line.totalVnd,
+                                        elapsedMinutes,
+                                        reason: actionReason,
+                                    },
+                                },
+                                { bestEffort: true },
+                            );
+                        }
 
                         const responsePayload = {
                             message: `Đã gỡ sản phẩm "${line.name}" khỏi hóa đơn và hoàn kho thành công.`,

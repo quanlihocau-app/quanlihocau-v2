@@ -1259,9 +1259,11 @@ export function DailyReportView({
                                     type="button"
                                     disabled={isSubmitting}
                                     onClick={() => setIsModalOpen(false)}
-                                    className="h-8 w-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 transition-colors cursor-pointer"
+                                    aria-label="Quay lại"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer"
                                 >
-                                    ✕
+                                    <span aria-hidden="true">←</span>
+                                    <span>Quay lại</span>
                                 </button>
                             </div>
 

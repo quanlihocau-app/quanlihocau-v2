@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Role } from "@/generated/prisma/enums";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import {
     APP_PERMISSIONS,
     type CustomRoleProfile,
@@ -36,6 +37,7 @@ export function ChangeMemberRoleButton({
     );
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [confirmOpen, setConfirmOpen] = useState(false);
 
     function getPreviewPermissions(val: string) {
         if (val.startsWith("CUSTOM:")) {
@@ -49,7 +51,7 @@ export function ChangeMemberRoleButton({
         return config.staffPermissions;
     }
 
-    async function handleSave() {
+    async function handleSave(reason: string) {
         setError(null);
         setLoading(true);
 
@@ -79,6 +81,7 @@ export function ChangeMemberRoleButton({
                     action: "UPDATE_ROLE",
                     role,
                     customRoleId,
+                    reason,
                 }),
             });
 
@@ -88,6 +91,7 @@ export function ChangeMemberRoleButton({
                 return;
             }
 
+            setConfirmOpen(false);
             setOpen(false);
             router.refresh();
         } catch {
@@ -219,7 +223,10 @@ export function ChangeMemberRoleButton({
                             <button
                                 type="button"
                                 disabled={loading}
-                                onClick={handleSave}
+                                onClick={() => {
+                                    setError(null);
+                                    setConfirmOpen(true);
+                                }}
                                 className="inline-flex min-h-12 items-center justify-center rounded-lg bg-[#1B3B2B] px-5 text-sm font-semibold text-white hover:bg-[#142d20] disabled:opacity-40 cursor-pointer"
                             >
                                 {loading ? "Đang lưu…" : "Lưu phân quyền"}
@@ -228,6 +235,18 @@ export function ChangeMemberRoleButton({
                     </div>
                 </div>
             )}
+
+            <ReasonConfirmModal
+                isOpen={confirmOpen}
+                actionType="edit"
+                title="Xác nhận đổi quyền nhân sự"
+                description={`Cập nhật phân quyền cho "${memberName}" (${memberEmail}).`}
+                confirmLabel="Đồng ý lưu"
+                isLoading={loading}
+                error={error}
+                onCancel={() => setConfirmOpen(false)}
+                onConfirm={handleSave}
+            />
         </>
     );
 }

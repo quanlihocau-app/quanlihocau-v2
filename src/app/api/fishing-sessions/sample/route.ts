@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { Role } from "@/generated/prisma/client";
+import { parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -59,15 +61,39 @@ export async function POST() {
     }
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
     try {
         const tenantContext = await requireTenantContext([
             Role.OWNER,
             Role.MANAGER,
         ]);
 
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
+                { status: 400 },
+            );
+        }
+
+        const requestMeta = await readRequestMeta();
         const result = await prisma.$transaction(async (tx) => {
-            return await clearSampleSessions(tx, tenantContext.lakeId);
+            const cleared = await clearSampleSessions(tx, tenantContext.lakeId);
+            await writeStaffAudit(tx, {
+                lakeId: tenantContext.lakeId,
+                entityType: "FishingSession",
+                entityId: tenantContext.lakeId,
+                action: "SAMPLE_SESSIONS_DELETED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: { sampleCount: cleared.clearedCount },
+                after: { sampleCount: 0 },
+                extra: { reason: reasonCheck.reason, clearedCount: cleared.clearedCount },
+                ip: requestMeta.ip,
+                userAgent: requestMeta.userAgent,
+            });
+            return cleared;
         });
 
         return NextResponse.json({

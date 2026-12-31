@@ -2,8 +2,14 @@
 
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { LiveCameraCapture } from "@/components/ui/live-camera-capture";
 import { ModalPortal } from "@/components/ui/modal-portal";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
+import {
+    calculateFishSurcharge,
+    DEFAULT_POND_PRICING_CONFIG,
+    type PondPricingConfig,
+} from "@/lib/pos/surcharge-engine";
 
 function formatPrice(vnd: number): string {
     return new Intl.NumberFormat("vi-VN").format(vnd) + "đ";
@@ -76,6 +82,9 @@ export function FishBuybackModal({
     const [selectedTypeId, setSelectedTypeId] = useState(fishTypes[0]?.id ?? "");
     const [weightInput, setWeightInput] = useState("1");
     const weight = parseWeight(weightInput);
+    const [disposition, setDisposition] = useState<"SELL_BACK" | "TAKE_HOME">("SELL_BACK");
+    const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+    const [pricingConfig, setPricingConfig] = useState<PondPricingConfig>(DEFAULT_POND_PRICING_CONFIG);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
     const [submitSuccess, setSubmitSuccess] = useState("");
@@ -100,8 +109,30 @@ export function FishBuybackModal({
         }
     }, [types.length]);
 
+    useEffect(() => {
+        fetch("/api/settings/pricing", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+                if (d?.settings) setPricingConfig(d.settings);
+            })
+            .catch(() => {});
+    }, []);
+
     const selectedType = types.find((t) => t.id === selectedTypeId);
-    const totalPayout = selectedType ? Math.round(weight * selectedType.pricePerKg) : 0;
+    const liveSurchargePreview =
+        selectedType && weight > 0
+            ? calculateFishSurcharge(
+                  [{ weightKg: weight, pricePerKg: selectedType.pricePerKg, disposition }],
+                  pricingConfig,
+              )
+            : null;
+    const totalPayout =
+        disposition === "TAKE_HOME"
+            ? 0
+            : selectedType
+            ? Math.round(weight * selectedType.pricePerKg)
+            : 0;
+    const requiresLivePhoto = weight >= 5;
 
     async function handleConfirm() {
         if (!selectedTypeId || !selectedType) {
@@ -110,6 +141,10 @@ export function FishBuybackModal({
         }
         if (weight <= 0) {
             setSubmitError("Số kg cá phải lớn hơn 0.");
+            return;
+        }
+        if (requiresLivePhoto && !photoUrl) {
+            setSubmitError("Cá từ 5kg trở lên bắt buộc chụp ảnh trực tiếp từ Camera.");
             return;
         }
 
@@ -124,6 +159,8 @@ export function FishBuybackModal({
                 body: JSON.stringify({
                     fishTypeId: selectedTypeId,
                     weight,
+                    disposition,
+                    photoUrl: photoUrl || null,
                     sessionId: sessionId || undefined,
                     invoiceId: invoiceId || undefined,
                 }),
@@ -175,11 +212,11 @@ export function FishBuybackModal({
                         type="button"
                         disabled={isSubmitting}
                         onClick={onClose}
-                        className="flex h-6 w-6 items-center justify-center rounded-xs border border-[#CCCCCC] bg-[#F2F2F0] text-[#1A1A1A] hover:bg-[#EAEAE6] cursor-pointer"
+                        aria-label="Quay lại"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#CCCCCC] bg-[#F2F2F0] px-2.5 py-1.5 text-xs font-bold text-[#1A1A1A] hover:bg-[#EAEAE6] active:scale-95 transition-all cursor-pointer"
                     >
-                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
+                        <span aria-hidden="true">←</span>
+                        <span>Quay lại</span>
                     </button>
                 </div>
 
@@ -270,13 +307,72 @@ export function FishBuybackModal({
                     </div>
                 </div>
 
-                {/* Tạm tính tiền cá */}
-                {selectedType && (
-                    <div className="rounded-xs bg-[#FAFAF7] border border-[#CCCCCC] p-2.5 text-xs flex items-center justify-between font-serif">
-                        <span className="text-[#555555] font-normal">Tiền trả khách:</span>
-                        <span className="font-serif font-bold text-[#9E2A2B] text-sm">
-                            -{formatPrice(totalPayout)}
-                        </span>
+                {/* 2 nút bắt buộc chọn: Bán lại hồ / Khách mang về */}
+                <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-[#1A1A1A] block">
+                        Hình thức xử lý cá:
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setDisposition("SELL_BACK")}
+                            className={`min-h-12 rounded-lg border px-3 text-xs font-bold cursor-pointer transition-all ${
+                                disposition === "SELL_BACK"
+                                    ? "border-[#1B3B2B] bg-[#E8F0EC] text-[#1B3B2B]"
+                                    : "border-[#DDDDDD] bg-white text-[#4B5563]"
+                            }`}
+                        >
+                            Bán lại hồ
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setDisposition("TAKE_HOME")}
+                            className={`min-h-12 rounded-lg border px-3 text-xs font-bold cursor-pointer transition-all ${
+                                disposition === "TAKE_HOME"
+                                    ? "border-[#B91C1C] bg-red-50 text-[#B91C1C]"
+                                    : "border-[#DDDDDD] bg-white text-[#4B5563]"
+                            }`}
+                        >
+                            Khách mang về
+                        </button>
+                    </div>
+                    {disposition === "TAKE_HOME" && (
+                        <p className="text-[11px] font-semibold text-[#B91C1C]">
+                            Tiền thu cá = 0đ · Tự động chốt Phụ thu có cá tối đa &amp; trừ tồn kho cá dưới hồ.
+                        </p>
+                    )}
+                </div>
+
+                {requiresLivePhoto && (
+                    <LiveCameraCapture
+                        label="Ảnh cân cá (>= 5kg bắt buộc chụp trực tiếp)"
+                        required
+                        value={photoUrl}
+                        onChange={setPhotoUrl}
+                        disabled={isSubmitting}
+                    />
+                )}
+
+                {/* Tạm tính tiền cá & Xem trước Phụ thu (Live Preview) */}
+                {selectedType && liveSurchargePreview && (
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAF8] p-3.5 space-y-2 text-sm font-sans">
+                        <div className="flex items-center justify-between">
+                            <span className="text-[#4B5563] font-medium">Tiền cá trả khách:</span>
+                            <span className="font-bold tabular-nums text-[#B91C1C] text-base">
+                                {totalPayout > 0 ? `−${formatPrice(totalPayout)}` : "0đ"}
+                            </span>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
+                            <span className="text-[#4B5563] font-medium">Phụ thu có cá dự kiến:</span>
+                            <span className="font-bold tabular-nums text-[#1B3B2B] text-base">
+                                {formatPrice(liveSurchargePreview.surchargeVnd)}
+                            </span>
+                        </div>
+                        {liveSurchargePreview.explain && (
+                            <p className="rounded-lg bg-[#E8F0EC] px-2.5 py-1.5 text-xs font-semibold text-[#1B3B2B]">
+                                {liveSurchargePreview.explain}
+                            </p>
+                        )}
                     </div>
                 )}
 

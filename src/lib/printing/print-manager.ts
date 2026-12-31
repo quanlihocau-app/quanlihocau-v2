@@ -6,6 +6,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
     buildPaymentReceiptEscPos,
     buildSessionTicketEscPos,
+    buildShiftHandoverSlipEscPos,
     buildTestReceiptEscPos,
 } from "./receipt-builder";
 import {
@@ -18,6 +19,7 @@ import {
     PrinterTemplateConfig,
     PrintResult,
     SessionTicketData,
+    ShiftHandoverSlipData,
 } from "./types";
 
 const STORAGE_KEY = "quanlihocau_printer_config";
@@ -518,6 +520,13 @@ class PrintManager {
         return this.enqueuePrint(() => this.performTest());
     }
 
+    public printShiftHandoverSlip(
+        data: ShiftHandoverSlipData,
+        options?: { jobId?: string; manual?: boolean },
+    ): Promise<PrintResult> {
+        return this.enqueuePrint(() => this.performShiftHandoverSlip(data, options));
+    }
+
     // --- Printing execution ---
 
     private async executeEscPosBytes(bytes: Uint8Array, jobId: string): Promise<PrintResult> {
@@ -646,6 +655,42 @@ class PrintManager {
 
         if (lastRes.success) this.completedJobIds.add(jobId);
         return { ...lastRes, jobId };
+    }
+
+    private async performShiftHandoverSlip(
+        data: ShiftHandoverSlipData,
+        options?: { jobId?: string; manual?: boolean },
+    ): Promise<PrintResult> {
+        const jobId = options?.jobId || `shift-handover-${data.shiftCloseId}-${Date.now()}`;
+        if (!this.isConnected()) {
+            try {
+                if (options?.manual && !this.isNative()) {
+                    await this.connectWithConsent(
+                        this.config?.connectionType === "BLUETOOTH" ? "BLUETOOTH" : undefined,
+                    );
+                } else {
+                    await this.autoConnect();
+                }
+            } catch (error) {
+                return {
+                    success: false,
+                    jobId,
+                    error: error instanceof Error ? error.message : "Không thể kết nối máy in.",
+                    errorCode: "PRINTER_NOT_CONNECTED",
+                };
+            }
+        }
+        if (!this.isConnected()) {
+            return {
+                success: false,
+                jobId,
+                error: "Chưa kết nối máy in nhiệt.",
+                errorCode: "PRINTER_NOT_CONNECTED",
+            };
+        }
+        const bytes = buildShiftHandoverSlipEscPos(data, this.config || undefined);
+        const res = await this.executeEscPosBytes(bytes, jobId);
+        return { ...res, jobId };
     }
 
     private isDeskStation = false;

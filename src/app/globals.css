@@ -214,9 +214,9 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
-  /* Ngăn bounce scroll trên iOS */
-  overscroll-behavior: none;
+  /* Dùng clip thay vì hidden để không tạo scroll container phụ gây kẹt cuộn lên đầu trên iOS/Android */
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 /* One readable UI font, including legacy font-serif components. */
@@ -594,13 +594,8 @@ input:focus, textarea:focus, select:focus {
   }
 }
 
-html {
-  height: -webkit-fill-available;
-}
-
 body {
   min-height: 100vh;
-  min-height: -webkit-fill-available;
   min-height: 100dvh;
 }
 

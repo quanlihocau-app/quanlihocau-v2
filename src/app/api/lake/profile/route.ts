@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { bankNameForCode, VIETQR_BANKS } from "@/lib/vietqr";
 import { prisma } from "@/lib/prisma";
@@ -16,6 +17,7 @@ const patchSchema = z.object({
     bankCode: z.enum(bankCodes).nullable().optional(),
     bankAccountNumber: z.string().trim().max(30).nullable().optional(),
     bankAccountName: z.string().trim().max(100).nullable().optional(),
+    reason: actionReasonSchema,
 });
 
 function publicBank(lake: {
@@ -125,6 +127,7 @@ export async function PATCH(request: Request) {
                 actorRole: tenant.role,
                 before,
                 after: lake,
+                extra: { reason: parsed.data.reason },
                 ip: meta.ip,
                 userAgent: meta.userAgent,
             });

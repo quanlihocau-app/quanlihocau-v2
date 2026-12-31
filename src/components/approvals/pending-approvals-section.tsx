@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 interface ApprovalItem {
   id: string;
@@ -16,6 +17,8 @@ export function PendingApprovalsSection() {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [pendingRejectItem, setPendingRejectItem] = useState<ApprovalItem | null>(null);
+  const [rejectError, setRejectError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -37,16 +40,13 @@ export function PendingApprovalsSection() {
     };
   }, []);
 
-  const handleReview = async (id: string, action: "APPROVE" | "REJECT") => {
-    if (!confirm(`Bạn có chắc chắn muốn ${action === "APPROVE" ? "PHÊ DUYỆT" : "TỪ CHỐI"} yêu cầu này?`)) {
-      return;
-    }
+  const handleApprove = async (id: string) => {
     setActionLoading(id);
     try {
       const res = await fetch(`/api/approvals/${id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action: "APPROVE" }),
       });
       if (res.ok) {
         setApprovals((prev) => prev.filter((item) => item.id !== id));
@@ -56,6 +56,30 @@ export function PendingApprovalsSection() {
       }
     } catch {
       alert("Lỗi kết nối");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleConfirmReject = async (reason: string) => {
+    if (!pendingRejectItem) return;
+    setActionLoading(pendingRejectItem.id);
+    setRejectError(null);
+    try {
+      const res = await fetch(`/api/approvals/${pendingRejectItem.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "REJECT", reviewNote: reason }),
+      });
+      if (res.ok) {
+        setApprovals((prev) => prev.filter((item) => item.id !== pendingRejectItem.id));
+        setPendingRejectItem(null);
+      } else {
+        const err = await res.json();
+        setRejectError(err.error || "Thao tác thất bại");
+      }
+    } catch {
+      setRejectError("Lỗi kết nối");
     } finally {
       setActionLoading(null);
     }
@@ -80,7 +104,7 @@ export function PendingApprovalsSection() {
           let details: { amountVnd?: number; description?: string; quantity?: number; reason?: string } = {};
           try {
             details = JSON.parse(item.payload);
-          } catch {}
+          } catch { }
 
           return (
             <div
@@ -93,8 +117,8 @@ export function PendingApprovalsSection() {
                     {item.type === "EXPENSE"
                       ? "Lập phiếu chi"
                       : item.type === "INVENTORY_OUT"
-                      ? "Xuất kho"
-                      : item.type}
+                        ? "Xuất kho"
+                        : item.type}
                   </span>
                   <span className="text-xs text-slate-500">
                     Bởi: <b>{item.requestedByName || "Nhân viên"}</b> • {new Date(item.createdAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
@@ -119,7 +143,10 @@ export function PendingApprovalsSection() {
                 <button
                   type="button"
                   disabled={actionLoading === item.id}
-                  onClick={() => handleReview(item.id, "REJECT")}
+                  onClick={() => {
+                    setRejectError(null);
+                    setPendingRejectItem(item);
+                  }}
                   className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition active:scale-95"
                 >
                   ✕ Từ chối
@@ -127,7 +154,7 @@ export function PendingApprovalsSection() {
                 <button
                   type="button"
                   disabled={actionLoading === item.id}
-                  onClick={() => handleReview(item.id, "APPROVE")}
+                  onClick={() => handleApprove(item.id)}
                   className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition active:scale-95"
                 >
                   ✓ Duyệt ngay
@@ -137,6 +164,25 @@ export function PendingApprovalsSection() {
           );
         })}
       </div>
+
+      <ReasonConfirmModal
+        isOpen={Boolean(pendingRejectItem)}
+        actionType="cancel"
+        title="Xác nhận từ chối yêu cầu"
+        description={
+          pendingRejectItem
+            ? `Từ chối yêu cầu của ${pendingRejectItem.requestedByName || "nhân viên"}: "${pendingRejectItem.note}".`
+            : undefined
+        }
+        confirmLabel="Đồng ý từ chối"
+        isLoading={actionLoading !== null}
+        error={rejectError}
+        onCancel={() => {
+          setPendingRejectItem(null);
+          setRejectError(null);
+        }}
+        onConfirm={handleConfirmReject}
+      />
     </div>
   );
 }

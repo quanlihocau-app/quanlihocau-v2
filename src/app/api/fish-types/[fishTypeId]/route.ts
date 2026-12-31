@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -30,6 +32,7 @@ const updateFishTypeSchema = z
             .int("Giá thu mua phải là số nguyên.")
             .positive("Giá thu mua phải lớn hơn 0.")
             .optional(),
+        reason: actionReasonSchema,
     })
     .strict()
     .refine((data) => data.name !== undefined || data.pricePerKg !== undefined, {
@@ -125,24 +128,26 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 },
             });
 
-            await tx.auditEvent.create({
-                data: {
-                    lakeId: tenantContext.lakeId,
-                    entityType: "FishType",
-                    entityId: ft.id,
-                    action: "FISH_TYPE_UPDATED",
-                    payload: JSON.stringify({
-                        before: {
-                            name: existing.name,
-                            pricePerKg: existing.pricePerKg,
-                        },
-                        after: {
-                            name: ft.name,
-                            pricePerKg: ft.pricePerKg,
-                        },
-                    }),
-                    createdBy: tenantContext.userId,
+            const meta = await readRequestMeta();
+            await writeStaffAudit(tx, {
+                lakeId: tenantContext.lakeId,
+                entityType: "FishType",
+                entityId: ft.id,
+                action: "FISH_TYPE_UPDATED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: {
+                    name: existing.name,
+                    pricePerKg: existing.pricePerKg,
                 },
+                after: {
+                    name: ft.name,
+                    pricePerKg: ft.pricePerKg,
+                },
+                extra: { reason: data.reason },
+                ip: meta.ip,
+                userAgent: meta.userAgent,
             });
 
             return ft;
@@ -169,7 +174,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 }
 
-export async function DELETE(_request: Request, { params }: RouteParams) {
+export async function DELETE(request: Request, { params }: RouteParams) {
     try {
         const tenantContext = await requireTenantContext([
             Role.OWNER,
@@ -181,6 +186,14 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
         if (!idParse.success) {
             return NextResponse.json(
                 { error: "ID loại cá không hợp lệ." },
+                { status: 400 },
+            );
+        }
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
                 { status: 400 },
             );
         }
@@ -214,19 +227,25 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
             });
 
             if (updateResult.count === 1) {
-                await tx.auditEvent.create({
-                    data: {
-                        lakeId: tenantContext.lakeId,
-                        entityType: "FishType",
-                        entityId: existing.id,
-                        action: "FISH_TYPE_DEACTIVATED",
-                        payload: JSON.stringify({
-                            name: existing.name,
-                            pricePerKg: existing.pricePerKg,
-                            deactivatedAt: now.toISOString(),
-                        }),
-                        createdBy: tenantContext.userId,
+                const meta = await readRequestMeta();
+                await writeStaffAudit(tx, {
+                    lakeId: tenantContext.lakeId,
+                    entityType: "FishType",
+                    entityId: existing.id,
+                    action: "FISH_TYPE_DEACTIVATED",
+                    createdBy: tenantContext.userId,
+                    actorName: tenantContext.userName,
+                    actorRole: tenantContext.role,
+                    before: {
+                        name: existing.name,
+                        pricePerKg: existing.pricePerKg,
                     },
+                    after: {
+                        deletedAt: now.toISOString(),
+                    },
+                    extra: { reason: reasonCheck.reason },
+                    ip: meta.ip,
+                    userAgent: meta.userAgent,
                 });
             }
         });

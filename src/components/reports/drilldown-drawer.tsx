@@ -88,10 +88,11 @@ export function DrilldownDrawer({
                     <button
                         type="button"
                         onClick={onClose}
-                        aria-label="Đóng chi tiết"
-                        className="rounded-full p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+                        aria-label="Quay lại"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer"
                     >
-                        <span aria-hidden="true">✕</span>
+                        <span aria-hidden="true">←</span>
+                        <span>Quay lại</span>
                     </button>
                 </div>
 

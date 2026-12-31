@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { VIETQR_BANKS } from "@/lib/vietqr";
 
 export function LakeProfileForm({
@@ -27,6 +28,7 @@ export function LakeProfileForm({
     const [message, setMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    const [confirmOpen, setConfirmOpen] = useState(false);
 
     if (!canEdit) {
         return (
@@ -36,7 +38,7 @@ export function LakeProfileForm({
         );
     }
 
-    async function save() {
+    async function save(reason: string) {
         setSaving(true);
         setError(null);
         setMessage(null);
@@ -50,12 +52,14 @@ export function LakeProfileForm({
                     bankCode: bankCode || null,
                     bankAccountNumber: accountNumber.trim() || null,
                     bankAccountName: accountName.trim() || null,
+                    reason,
                 }),
             });
             const data = await response.json();
             if (!response.ok) {
                 setError(data.error || "Không lưu được.");
             } else {
+                setConfirmOpen(false);
                 setMessage("Đã lưu. Mã VietQR trên màn thu tiền và hoá đơn dùng tài khoản này.");
             }
         } catch {
@@ -98,9 +102,29 @@ export function LakeProfileForm({
             </label>
             {error && <p className="text-xs font-bold text-red-700">{error}</p>}
             {message && <p className="text-xs font-bold text-emerald-700">{message}</p>}
-            <button type="button" disabled={saving} onClick={save} className="h-10 rounded-xl bg-[#2C4C3B] px-4 text-xs font-bold text-white disabled:opacity-60">
+            <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                    setError(null);
+                    setConfirmOpen(true);
+                }}
+                className="min-h-12 rounded-lg bg-[#1B3B2B] px-5 text-sm font-semibold text-white hover:bg-[#142d20] disabled:opacity-60 cursor-pointer"
+            >
                 {saving ? "Đang lưu…" : "Lưu thông tin hồ"}
             </button>
+
+            <ReasonConfirmModal
+                isOpen={confirmOpen}
+                actionType="edit"
+                title="Xác nhận sửa thông tin hồ câu"
+                description="Lưu thay đổi tên hồ, số điện thoại và tài khoản nhận tiền VietQR."
+                confirmLabel="Đồng ý lưu"
+                isLoading={saving}
+                error={error}
+                onCancel={() => setConfirmOpen(false)}
+                onConfirm={save}
+            />
         </div>
     );
 }

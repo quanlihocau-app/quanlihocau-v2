@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -14,6 +16,7 @@ const updateSettingsSchema = z
         allowNegativeInventory: z.boolean({
             message: "Cấu hình bán âm kho phải là giá trị boolean (true/false).",
         }),
+        reason: actionReasonSchema,
     })
     .strict();
 
@@ -103,6 +106,7 @@ export async function PATCH(request: Request) {
             );
         }
 
+        const meta = await readRequestMeta();
         const updated = await prisma.$transaction(async (tx) => {
             const lk = await tx.lake.update({
                 where: { id: tenantContext.lakeId },
@@ -111,19 +115,22 @@ export async function PATCH(request: Request) {
                 },
             });
 
-            await tx.auditEvent.create({
-                data: {
-                    lakeId: tenantContext.lakeId,
-                    entityType: "Lake",
-                    entityId: tenantContext.lakeId,
-                    action: "LAKE_SETTINGS_UPDATED",
-                    payload: JSON.stringify({
-                        setting: "allowNegativeInventory",
-                        before: existingLake.allowNegativeInventory,
-                        after: data.allowNegativeInventory,
-                    }),
-                    createdBy: tenantContext.userId,
+            await writeStaffAudit(tx, {
+                lakeId: tenantContext.lakeId,
+                entityType: "Lake",
+                entityId: tenantContext.lakeId,
+                action: "LAKE_SETTINGS_UPDATED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: { allowNegativeInventory: existingLake.allowNegativeInventory },
+                after: { allowNegativeInventory: data.allowNegativeInventory },
+                extra: {
+                    setting: "allowNegativeInventory",
+                    reason: data.reason,
                 },
+                ip: meta.ip,
+                userAgent: meta.userAgent,
             });
 
             return lk;

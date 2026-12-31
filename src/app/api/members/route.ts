@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -70,6 +72,7 @@ const updatePermissionsConfigSchema = z.object({
     managerPermissions: z.array(z.string()),
     customRoles: z.array(customRoleSchema).max(30).optional(),
     memberCustomRoleMap: z.record(z.string(), z.string()).optional(),
+    reason: actionReasonSchema,
 });
 
 export async function GET() {
@@ -338,6 +341,28 @@ export async function PUT(request: Request) {
                 updatedBy: tenantContext.userId,
             },
         );
+
+        const meta = await readRequestMeta();
+        await writeStaffAudit(prisma, {
+            lakeId: tenantContext.lakeId,
+            entityType: "Lake",
+            entityId: tenantContext.lakeId,
+            action: "LAKE_ROLE_PERMISSIONS_UPDATED",
+            createdBy: tenantContext.userId,
+            actorName: tenantContext.userName,
+            actorRole: tenantContext.role,
+            before: {
+                staffPermissionsCount: current.staffPermissions.length,
+                managerPermissionsCount: current.managerPermissions.length,
+            },
+            after: {
+                staffPermissionsCount: staffPermissions.length,
+                managerPermissionsCount: managerPermissions.length,
+            },
+            extra: { reason: data.reason },
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+        }, { bestEffort: true });
 
         return NextResponse.json(
             {

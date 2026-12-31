@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 export interface InvoiceLineItem {
     id: string;
@@ -183,28 +184,38 @@ export function InvoiceLinesSection({
         }
     }
 
-    async function handleDeleteLine(lineId: string) {
+    const [pendingDeleteLine, setPendingDeleteLine] = useState<InvoiceLineItem | null>(null);
+    const [deleteLineError, setDeleteLineError] = useState<string | null>(null);
+
+    async function handleDeleteLine(lineId: string, reason: string) {
         setAddError("");
         setAddSuccess("");
         setNegativeWarning(null);
+        setDeleteLineError(null);
         setDeletingLineId(lineId);
 
         try {
             const res = await fetch(`/api/invoices/${invoiceId}/lines/${lineId}`, {
                 method: "DELETE",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": crypto.randomUUID(),
+                },
+                body: JSON.stringify({ reason }),
             });
 
             const data = await res.json();
 
             if (!res.ok) {
-                setAddError(data.error || "Không thể xóa mục khỏi hóa đơn.");
+                setDeleteLineError(data.error || "Không thể xóa mục khỏi hóa đơn.");
                 return;
             }
 
+            setPendingDeleteLine(null);
             setAddSuccess("Đã xóa mục khỏi hóa đơn.");
             router.refresh();
         } catch {
-            setAddError("Lỗi kết nối khi xóa mục.");
+            setDeleteLineError("Lỗi kết nối khi xóa mục.");
         } finally {
             setDeletingLineId(null);
         }
@@ -247,7 +258,10 @@ export function InvoiceLinesSection({
                                         <button
                                             type="button"
                                             disabled={deletingLineId === line.id}
-                                            onClick={() => handleDeleteLine(line.id)}
+                                            onClick={() => {
+                                                setDeleteLineError(null);
+                                                setPendingDeleteLine(line);
+                                            }}
                                             className="text-[#66716A] hover:text-[#D9534F] transition-colors p-1 cursor-pointer"
                                             title="Xóa mục này"
                                         >
@@ -448,6 +462,28 @@ export function InvoiceLinesSection({
                     )}
                 </Card>
             )}
+            <ReasonConfirmModal
+                isOpen={pendingDeleteLine !== null}
+                actionType="delete"
+                title="Xác nhận xóa món khỏi hóa đơn"
+                description={
+                    pendingDeleteLine
+                        ? `Bạn muốn gỡ "${pendingDeleteLine.name}" (${formatVnd(pendingDeleteLine.totalVnd)}) khỏi hóa đơn và hoàn lại tồn kho?`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={deletingLineId !== null}
+                error={deleteLineError}
+                onCancel={() => {
+                    setPendingDeleteLine(null);
+                    setDeleteLineError(null);
+                }}
+                onConfirm={(reason) => {
+                    if (pendingDeleteLine) {
+                        return handleDeleteLine(pendingDeleteLine.id, reason);
+                    }
+                }}
+            />
         </div>
     );
 }

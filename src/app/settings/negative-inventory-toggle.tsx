@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 interface NegativeInventoryToggleProps {
     initialAllowNegative: boolean;
@@ -17,15 +18,21 @@ export function NegativeInventoryToggle({
     const router = useRouter();
     const [enabled, setEnabled] = useState(initialAllowNegative);
     const [loading, setLoading] = useState(false);
+    const [pendingValue, setPendingValue] = useState<boolean | null>(null);
+    const [toggleError, setToggleError] = useState<string | null>(null);
 
-    async function handleToggle() {
+    function handleToggle() {
         if (!canEdit || loading) return;
+        setToggleError(null);
+        setPendingValue(!enabled);
+    }
 
-        const nextValue = !enabled;
+    async function confirmToggle(reason: string) {
+        if (pendingValue === null) return;
+        const nextValue = pendingValue;
 
-        // Optimistic update for instant 0ms UI feedback
-        setEnabled(nextValue);
         setLoading(true);
+        setToggleError(null);
 
         try {
             const res = await fetch("/api/settings", {
@@ -35,18 +42,19 @@ export function NegativeInventoryToggle({
                 },
                 body: JSON.stringify({
                     allowNegativeInventory: nextValue,
+                    reason,
                 }),
             });
 
             const data = await res.json();
 
             if (!res.ok) {
-                // Revert on failure
-                setEnabled(!nextValue);
-                toast.error(data.error || "Không thể cập nhật cấu hình.");
+                setToggleError(data.error || "Không thể cập nhật cấu hình.");
                 return;
             }
 
+            setEnabled(nextValue);
+            setPendingValue(null);
             toast.success(
                 nextValue
                     ? "Đã bật: Cho phép xuất bán khi tồn kho âm"
@@ -54,8 +62,7 @@ export function NegativeInventoryToggle({
             );
             router.refresh();
         } catch {
-            setEnabled(!nextValue);
-            toast.error("Lỗi kết nối mạng, vui lòng thử lại sau.");
+            setToggleError("Lỗi kết nối mạng, vui lòng thử lại sau.");
         } finally {
             setLoading(false);
         }
@@ -125,6 +132,29 @@ export function NegativeInventoryToggle({
                     </div>
                 )}
             </div>
+
+            <ReasonConfirmModal
+                isOpen={pendingValue !== null}
+                actionType="edit"
+                title={
+                    pendingValue
+                        ? "Xác nhận bật bán âm kho"
+                        : "Xác nhận tắt bán âm kho"
+                }
+                description={
+                    pendingValue
+                        ? "Cho phép xuất bán sản phẩm ngay cả khi số lượng tồn kho hiện tại không đủ."
+                        : "Chặn thao tác xuất bán khi sản phẩm không đủ tồn kho."
+                }
+                confirmLabel="Đồng ý thay đổi"
+                isLoading={loading}
+                error={toggleError}
+                onCancel={() => {
+                    setPendingValue(null);
+                    setToggleError(null);
+                }}
+                onConfirm={confirmToggle}
+            />
         </div>
     );
 }

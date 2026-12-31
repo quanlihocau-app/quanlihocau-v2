@@ -309,10 +309,11 @@ export function SettlementCheckoutModal({
                             <button
                                 type="button"
                                 onClick={printRetryReceipt ? handleFinishAndClose : onClose}
-                                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6] cursor-pointer shrink-0"
-                                aria-label="Đóng"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#F3F4F6] active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
                             >
-                                ✕
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
                             </button>
                         )}
                     </div>

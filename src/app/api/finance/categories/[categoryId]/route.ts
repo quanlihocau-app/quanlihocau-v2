@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { requireTenantContext, AuthenticationError, ForbiddenError } from "@/lib/tenant";
 import { assertFinancialPermission, FINANCE_ROLES } from "@/lib/financial/permissions";
 import { assertClientIdsInLake } from "@/lib/tenant-scope";
@@ -13,6 +15,7 @@ const updateCategorySchema = z.object({
     parentId: z.string().uuid().nullable().optional(),
     displayOrder: z.number().int().optional(),
     isActive: z.boolean().optional(),
+    reason: actionReasonSchema,
 });
 
 export async function PUT(
@@ -24,6 +27,11 @@ export async function PUT(
         const tenantContext = await requireTenantContext(FINANCE_ROLES);
         assertFinancialPermission(tenantContext, "FINANCIAL_MANAGE_CATEGORIES");
         const lakeId = tenantContext.lakeId;
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json({ error: reasonCheck.error }, { status: 400 });
+        }
 
         const category = await prisma.financialCategory.findFirst({
             where: { id: categoryId, lakeId },
@@ -61,6 +69,22 @@ export async function PUT(
             },
         });
 
+        const meta = await readRequestMeta();
+        await writeStaffAudit(prisma, {
+            lakeId,
+            entityType: "FinancialCategory",
+            entityId: categoryId,
+            action: "FINANCIAL_CATEGORY_UPDATED",
+            createdBy: tenantContext.userId,
+            actorName: tenantContext.userName,
+            actorRole: tenantContext.role,
+            before: { name: category.name, isActive: category.isActive },
+            after: { name: updated.name, isActive: updated.isActive },
+            extra: { reason: parsed.data.reason },
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+        }, { bestEffort: true });
+
         return NextResponse.json({ message: "Cập nhật danh mục thành công.", category: updated });
     } catch (error: unknown) {
         if (error instanceof AuthenticationError) {
@@ -82,6 +106,11 @@ export async function DELETE(
         const tenantContext = await requireTenantContext(FINANCE_ROLES);
         assertFinancialPermission(tenantContext, "FINANCIAL_MANAGE_CATEGORIES");
         const lakeId = tenantContext.lakeId;
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json({ error: reasonCheck.error }, { status: 400 });
+        }
 
         const category = await prisma.financialCategory.findFirst({
             where: { id: categoryId, lakeId },
@@ -124,6 +153,22 @@ export async function DELETE(
         await prisma.financialCategory.delete({
             where: { id: categoryId },
         });
+
+        const meta = await readRequestMeta();
+        await writeStaffAudit(prisma, {
+            lakeId,
+            entityType: "FinancialCategory",
+            entityId: categoryId,
+            action: "FINANCIAL_CATEGORY_DELETED",
+            createdBy: tenantContext.userId,
+            actorName: tenantContext.userName,
+            actorRole: tenantContext.role,
+            before: { name: category.name, type: category.type },
+            after: null,
+            extra: { reason: reasonCheck.reason },
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+        }, { bestEffort: true });
 
         return NextResponse.json({ message: "Đã xóa danh mục thành công." });
     } catch (error: unknown) {

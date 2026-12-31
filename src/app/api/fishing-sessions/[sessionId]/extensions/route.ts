@@ -4,6 +4,7 @@ import { z } from "zod";
 import { InvoiceStatus, Role, SessionStatus } from "@/generated/prisma/client";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { syncInvoiceTotals } from "@/lib/invoice-totals";
+import { recordShiftTransaction } from "@/lib/pos/shift-ledger";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -20,6 +21,8 @@ interface RouteParams {
 const extendSessionSchema = z.object({
     packageId: z.string().uuid("ID gói câu không hợp lệ."),
     quantity: z.number().int().min(1).max(24).default(1).optional(),
+    paidNow: z.boolean().optional(),
+    paymentMethod: z.enum(["CASH", "BANK_TRANSFER"]).optional(),
 });
 
 interface ExtensionRequestIdentity {
@@ -215,12 +218,16 @@ export async function POST(request: Request, { params }: RouteParams) {
                             baseTime.getTime() + addedMinutes * 60 * 1000,
                         );
 
-                        // 5. Update session plannedEndAt
+                        // 5. Update session plannedEndAt & extension counters
                         const updatedSession = await tx.fishingSession.update({
                             where: { id: session.id },
                             data: {
                                 plannedEndAt: newPlannedEndAt,
                                 version: { increment: 1 },
+                                extensionCount: { increment: quantity },
+                                ...(parsed.data.paidNow
+                                    ? { extensionPaidVnd: { increment: totalExtensionPrice } }
+                                    : {}),
                             },
                         });
 
@@ -272,6 +279,21 @@ export async function POST(request: Request, { params }: RouteParams) {
                             ip: requestMeta.ip,
                             userAgent: requestMeta.userAgent,
                         });
+
+                        // Phần 3: Ghi THU_NOI_CA vào ShiftTransaction nếu thu ngay
+                        if (parsed.data.paidNow && totalExtensionPrice > 0) {
+                            await recordShiftTransaction(tx, {
+                                lakeId: tenantContext.lakeId,
+                                type: "THU_NOI_CA",
+                                paymentMethod: parsed.data.paymentMethod ?? "CASH",
+                                amountVnd: totalExtensionPrice,
+                                sessionId: updatedSession.id,
+                                invoiceId: invoice.id,
+                                note: `Thu tiền nối ca: ${pkg.name} (x${quantity})`,
+                                createdByUserId: tenantContext.userId,
+                                createdByName: tenantContext.userName,
+                            });
+                        }
 
                         const responsePayload = {
                             message: `Đã gia hạn thêm ${pkg.durationMinutes} phút (${pkg.name}) thành công.`,

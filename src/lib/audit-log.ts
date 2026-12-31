@@ -5,6 +5,11 @@ import {
     loginAuditTargets,
     writeStaffAudit,
 } from "@/lib/audit-log-core";
+import {
+    getPondAlertSettings,
+    isOutsideOperatingHours,
+    recordFraudAlert,
+} from "@/lib/fraud-alerts";
 
 export type LoginMembership = {
     lakeId: string;
@@ -66,6 +71,56 @@ export async function recordLoginAudit(input: {
                 ip: meta.ip,
                 userAgent: meta.userAgent,
             }, { bestEffort: true });
+
+            // Fraud Alert #8: OFF_HOURS_OR_NEW_DEVICE (YELLOW) on successful login
+            if (input.success && target.lakeId && input.userId) {
+                const alertSettings = await getPondAlertSettings(target.lakeId);
+                const now = new Date();
+                const isOffHours = isOutsideOperatingHours(now, alertSettings);
+                let isNewDevice = false;
+                if (meta.userAgent) {
+                    const prevLogin = await prisma.auditEvent.findFirst({
+                        where: {
+                            lakeId: target.lakeId,
+                            action: "LOGIN_SUCCEEDED",
+                            createdBy: input.userId,
+                            payload: { contains: meta.userAgent.slice(0, 40) },
+                        },
+                        select: { id: true },
+                    });
+                    // Check if user has any previous login at all before flagging new device
+                    if (!prevLogin) {
+                        const anyPrev = await prisma.auditEvent.count({
+                            where: {
+                                lakeId: target.lakeId,
+                                action: "LOGIN_SUCCEEDED",
+                                createdBy: input.userId,
+                            },
+                        });
+                        if (anyPrev > 1) {
+                            isNewDevice = true;
+                        }
+                    }
+                }
+                if (isOffHours || isNewDevice) {
+                    const reasons: string[] = [];
+                    if (isNewDevice) reasons.push("đăng nhập từ thiết bị lạ");
+                    if (isOffHours) reasons.push("đăng nhập ngoài giờ hoạt động của hồ");
+                    await recordFraudAlert(
+                        prisma,
+                        {
+                            lakeId: target.lakeId,
+                            actorId: input.userId,
+                            actorName: input.name ?? account,
+                            type: "OFF_HOURS_OR_NEW_DEVICE",
+                            severity: "YELLOW",
+                            message: `${input.name || account} ${reasons.join(" và ")}.`,
+                            metadata: { ip: meta.ip, userAgent: meta.userAgent, isOffHours, isNewDevice },
+                        },
+                        { bestEffort: true },
+                    );
+                }
+            }
         }
     } catch (error) {
         console.error("[audit] login", error instanceof Error ? error.message : "failed");

@@ -7,6 +7,7 @@ import type { SerializableInvoiceLine } from "./sessions-client";
 
 import { Button } from "@/components/ui/button";
 import { ModalPortal } from "@/components/ui/modal-portal";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { usePrinter } from "@/lib/printing/use-printer";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 import { getCachedProducts, type Product } from "./add-product-modal";
@@ -195,7 +196,7 @@ export function SessionActions({
         }
     }
 
-    async function handleAction(action: "COMPLETE" | "CANCEL") {
+    async function handleAction(action: "COMPLETE" | "CANCEL", reason?: string) {
         const label = action === "COMPLETE" ? "kết thúc" : "hủy";
 
         setIsLoading(true);
@@ -207,7 +208,7 @@ export function SessionActions({
                 {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action }),
+                    body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
                 },
             );
 
@@ -218,17 +219,16 @@ export function SessionActions({
                     result.error ?? `Không thể ${label} phiên câu.`,
                 );
                 setIsLoading(false);
-                setConfirmAction(null);
                 return;
             }
 
+            setConfirmAction(null);
             router.refresh();
         } catch {
             setError(
                 `Đã có lỗi xảy ra khi ${confirmAction === "COMPLETE" ? "kết thúc" : "hủy"} phiên câu.`,
             );
             setIsLoading(false);
-            setConfirmAction(null);
         }
     }
 
@@ -371,43 +371,7 @@ export function SessionActions({
                 </div>
             )}
 
-            {/* Confirmation overlay for cancel */}
-            {confirmAction === "CANCEL" ? (
-                <div className="rounded-xs bg-[#FFF1F0] border border-[#FFA39E] p-3 space-y-2.5 font-serif">
-                    <div>
-                        <p className="text-xs font-bold text-[#A8071A] uppercase tracking-wide">
-                            Xác nhận hủy phiên câu này?
-                        </p>
-                        <p className="text-xs text-[#555555] mt-0.5">
-                            Thao tác hủy không thể hoàn tác. Ô số câu sẽ được giải phóng lập tức.
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <Button
-                            type="button"
-                            size="md"
-                            variant="danger"
-                            isLoading={isLoading}
-                            loadingText="Đang xử lý…"
-                            onClick={() => handleAction("CANCEL")}
-                            className="flex-1"
-                        >
-                            Hủy phiên
-                        </Button>
-                        <Button
-                            type="button"
-                            size="md"
-                            variant="outline"
-                            disabled={isLoading}
-                            onClick={() => setConfirmAction(null)}
-                            className="flex-1"
-                        >
-                            Không
-                        </Button>
-                    </div>
-                </div>
-            ) : (
-                <div className="space-y-2">
+            <div className="space-y-2">
                     {/* Primary Grid: Thêm hàng, Gia hạn, Thu cá */}
                     <div className="grid grid-cols-3 gap-2">
                         <button
@@ -493,7 +457,10 @@ export function SessionActions({
                         {canCancel && (
                             <button
                                 type="button"
-                                onClick={() => setConfirmAction("CANCEL")}
+                                onClick={() => {
+                                    setError("");
+                                    setConfirmAction("CANCEL");
+                                }}
                                 className="text-xs font-semibold text-[#8B1E1E] hover:underline px-2.5 py-2 cursor-pointer shrink-0"
                             >
                                 Hủy phiên
@@ -501,7 +468,22 @@ export function SessionActions({
                         )}
                     </div>
                 </div>
-            )}
+
+            <ReasonConfirmModal
+                isOpen={confirmAction === "CANCEL"}
+                actionType="cancel"
+                title="Xác nhận hủy phiên câu"
+                description="Thao tác hủy phiên câu sẽ giải phóng ô số ngay lập tức và hoàn tiền (nếu đã thu trước)."
+                warning="Thao tác hủy không thể hoàn tác và sẽ được ghi vào Nhật ký thao tác."
+                confirmLabel="Đồng ý hủy phiên"
+                isLoading={isLoading}
+                error={error || null}
+                onCancel={() => {
+                    setConfirmAction(null);
+                    setError("");
+                }}
+                onConfirm={(reason) => handleAction("CANCEL", reason)}
+            />
 
             {/* ── Add Product Modal ──────────────────────────────────────────────── */}
             {isAddProductModalOpen && invoiceId && (
@@ -562,11 +544,11 @@ export function SessionActions({
                                     type="button"
                                     disabled={isExtending}
                                     onClick={() => setIsExtensionModalOpen(false)}
-                                    className="h-8 w-8 rounded-full border border-[#CCCCCC] bg-white flex items-center justify-center text-[#1A1A1A] hover:bg-[#F2F2F0] transition-colors cursor-pointer"
+                                    aria-label="Quay lại"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#CCCCCC] bg-white px-3 py-1.5 text-xs font-bold text-[#1A1A1A] hover:bg-[#F2F2F0] active:scale-95 transition-all cursor-pointer"
                                 >
-                                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
+                                    <span aria-hidden="true">←</span>
+                                    <span>Quay lại</span>
                                 </button>
                             </div>
 

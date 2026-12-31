@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 
 export interface CustomerItem {
@@ -207,7 +208,15 @@ export function CustomerManager({
         closeOnEscape: !isEditing,
     });
 
-    async function handleEdit(e: FormEvent) {
+    const [pendingEditConfirm, setPendingEditConfirm] = useState(false);
+    const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<{
+        id: string;
+        name: string;
+    } | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+
+    function handleEdit(e: FormEvent) {
         e.preventDefault();
         if (!editingCustomer) return;
 
@@ -218,6 +227,12 @@ export function CustomerManager({
             return;
         }
 
+        setPendingEditConfirm(true);
+    }
+
+    async function confirmEdit(reason: string) {
+        if (!editingCustomer) return;
+        setEditError("");
         setIsEditing(true);
 
         try {
@@ -227,6 +242,7 @@ export function CustomerManager({
                 body: JSON.stringify({
                     name: editName.trim(),
                     phone: editPhone.trim() || undefined,
+                    reason,
                 }),
             });
 
@@ -238,6 +254,7 @@ export function CustomerManager({
                 return;
             }
 
+            setPendingEditConfirm(false);
             closeEditModal();
             setActionMessage("Đã cập nhật thông tin khách hàng.");
             setTimeout(() => setActionMessage(""), 3000);
@@ -249,18 +266,21 @@ export function CustomerManager({
         }
     }
 
-    async function handleDelete(customerId: string, customerName: string) {
-        if (
-            !window.confirm(
-                `Bạn có chắc chắn muốn vô hiệu hóa khách hàng "${customerName}" không?`,
-            )
-        ) {
-            return;
-        }
+    function handleDelete(customerId: string, customerName: string) {
+        setDeleteError(null);
+        setPendingDeleteCustomer({ id: customerId, name: customerName });
+    }
+
+    async function confirmDelete(reason: string) {
+        if (!pendingDeleteCustomer) return;
+        setIsDeleting(true);
+        setDeleteError(null);
 
         try {
-            const response = await fetch(`/api/customers/${customerId}`, {
+            const response = await fetch(`/api/customers/${pendingDeleteCustomer.id}`, {
                 method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
 
             const result = (await response.json()) as {
@@ -269,15 +289,18 @@ export function CustomerManager({
             };
 
             if (!response.ok) {
-                alert(result.error ?? "Không thể vô hiệu hóa khách hàng.");
+                setDeleteError(result.error ?? "Không thể vô hiệu hóa khách hàng.");
                 return;
             }
 
+            setPendingDeleteCustomer(null);
             setActionMessage(result.message ?? "Đã vô hiệu hóa khách hàng.");
             setTimeout(() => setActionMessage(""), 4000);
             router.refresh();
         } catch {
-            alert("Đã có lỗi xảy ra khi vô hiệu hóa khách hàng.");
+            setDeleteError("Đã có lỗi xảy ra khi vô hiệu hóa khách hàng.");
+        } finally {
+            setIsDeleting(false);
         }
     }
 
@@ -609,6 +632,41 @@ export function CustomerManager({
                     </div>
                 </div>
             ) : null}
+
+            <ReasonConfirmModal
+                isOpen={pendingEditConfirm && Boolean(editingCustomer)}
+                actionType="edit"
+                title="Xác nhận sửa thông tin khách hàng"
+                description={
+                    editingCustomer
+                        ? `Lưu thay đổi cho khách hàng "${editingCustomer.name}".`
+                        : undefined
+                }
+                confirmLabel="Đồng ý lưu"
+                isLoading={isEditing}
+                error={editError || null}
+                onCancel={() => setPendingEditConfirm(false)}
+                onConfirm={confirmEdit}
+            />
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingDeleteCustomer)}
+                actionType="delete"
+                title="Xác nhận xóa khách hàng"
+                description={
+                    pendingDeleteCustomer
+                        ? `Vô hiệu hóa khách hàng "${pendingDeleteCustomer.name}". Lịch sử phiên câu cũ vẫn được bảo toàn.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={isDeleting}
+                error={deleteError}
+                onCancel={() => {
+                    setPendingDeleteCustomer(null);
+                    setDeleteError(null);
+                }}
+                onConfirm={confirmDelete}
+            />
         </div>
     );
 }

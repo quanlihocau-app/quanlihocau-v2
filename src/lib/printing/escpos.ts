@@ -235,6 +235,21 @@ export class EscPosBuilder {
     }
 
     /**
+     * GS v 0 — Print Raster Bit Image (chuẩn PT-210 khổ 58mm, 384 dots = 48 bytes/row)
+     */
+    rasterBitmap(widthBytes: number, heightDots: number, data: Uint8Array): this {
+        const xL = widthBytes & 0xff;
+        const xH = (widthBytes >> 8) & 0xff;
+        const yL = heightDots & 0xff;
+        const yH = (heightDots >> 8) & 0xff;
+        this.buffer.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
+        for (let i = 0; i < data.length; i++) {
+            this.buffer.push(data[i]);
+        }
+        return this;
+    }
+
+    /**
      * Get compiled ESC/POS byte array
      */
     build(): Uint8Array {

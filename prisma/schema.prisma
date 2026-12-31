@@ -106,6 +106,15 @@ enum DebtStatus {
   CANCELLED
 }
 
+enum ShiftTransactionType {
+  THU_VE
+  THU_NOI_CA
+  THU_PHAT_SINH
+  CHI_TRA_CA
+  CHI_VAT
+  HOAN_HUY_VE
+}
+
 // -----------------------------------------------------------------------------
 // CORE & TENANT
 // -----------------------------------------------------------------------------
@@ -173,6 +182,12 @@ model Lake {
   printJobs             PrintJob[]
   notifications         Notification[]
   approvalRequests      ApprovalRequest[]
+  shiftPettyCashes      ShiftPettyCash[]
+  fraudAlerts           FraudAlert[]
+  alertSettings         PondAlertSettings?
+  shiftTransactions     ShiftTransaction[]
+  pricingSettings       PondPricingSettings?
+  monthlyOperatingCosts MonthlyOperatingCost[]
 
   @@index([subscriptionStatus])
   @@index([subscriptionExpiresAt])
@@ -327,6 +342,16 @@ model FishingSession {
   paymentTiming                  PaymentTiming @default(POSTPAID)
   isSample                       Boolean       @default(false)
 
+  // Phần 1-3 & 7: Tách Vé & Dòng tiền, Phụ thu có cá, Nối ca & Đếm in lại
+  openedShiftId      String?
+  baseTicketPaidVnd  Int     @default(0)
+  extensionPaidVnd   Int     @default(0)
+  extensionCount     Int     @default(0)
+  surchargeActualVnd Int     @default(0)
+  surchargeExplain   String?
+  prizeBonusVnd      Int     @default(0)
+  reprintCount       Int     @default(0)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -413,14 +438,17 @@ model FishType {
 }
 
 model FishBuyback {
-  id         String   @id @default(uuid())
-  lakeId     String
-  fishTypeId String
-  weight     Decimal
-  pricePerKg Int
-  totalVnd   Int
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id          String   @id @default(uuid())
+  lakeId      String
+  fishTypeId  String
+  sessionId   String?
+  weight      Decimal
+  pricePerKg  Int
+  totalVnd    Int
+  disposition String   @default("SELL_BACK") // SELL_BACK | TAKE_HOME
+  photoUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   lake         Lake          @relation(fields: [lakeId], references: [id])
   fishType     FishType      @relation(fields: [fishTypeId], references: [id])
@@ -533,26 +561,174 @@ model Shift {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  lake   Lake         @relation(fields: [lakeId], references: [id])
-  closes ShiftClose[]
+  lake         Lake               @relation(fields: [lakeId], references: [id])
+  closes       ShiftClose[]
+  transactions ShiftTransaction[]
 
   @@index([lakeId, createdAt])
 }
 
 model ShiftClose {
-  id                String   @id @default(uuid())
-  shiftId           String
-  totalCashVnd      Int      @default(0)
-  totalTransferVnd  Int      @default(0)
-  totalRevenueVnd   Int      @default(0)
-  totalExpenseVnd   Int      @default(0)
-  fishBuybackVnd    Int      @default(0)
-  otherExpenseVnd   Int      @default(0)
-  closedBy          String?
-  note              String?
-  createdAt         DateTime @default(now())
+  id                     String    @id @default(uuid())
+  shiftId                String
+  totalCashVnd           Int       @default(0)
+  totalTransferVnd       Int       @default(0)
+  totalRevenueVnd        Int       @default(0)
+  totalExpenseVnd        Int       @default(0)
+  fishBuybackVnd         Int       @default(0)
+  otherExpenseVnd        Int       @default(0)
+  closedBy               String?
+  note                   String?
+  status                 String    @default("APPROVED") // SUBMITTED | APPROVED | FLAGGED
+  submittedByUserId      String?
+  submittedAt            DateTime?
+  reviewedByUserId       String?
+  reviewedByName         String?
+  reviewedAt             DateTime?
+  reviewNote             String?
+  openingFloatVnd        Int       @default(0)
+  actualCashVnd          Int?
+  expectedCashVnd        Int?
+  cashDifferenceVnd      Int?
+  denominationsJson      String?
+  handedOverSessionsJson String?
+  pettyCashTotalVnd      Int       @default(0)
+  ownerRemittanceVnd     Int       @default(0)
+  differenceReason       String?
+  adjustmentOfId         String?
+  createdAt              DateTime  @default(now())
 
+  shift          Shift            @relation(fields: [shiftId], references: [id])
+  pettyCashItems ShiftPettyCash[]
+
+  @@index([shiftId, status])
+  @@index([status, createdAt])
+}
+
+model ShiftPettyCash {
+  id              String   @id @default(uuid())
+  lakeId          String
+  shiftId         String
+  shiftCloseId    String?
+  amountVnd       Int
+  paymentMethod   String   @default("CASH") // CASH | BANK_TRANSFER
+  category        String   @default("OTHER") // ICE_SUPPLIES | RESTOCK_DRINKS_BAIT | STAFF_ADVANCE | OTHER
+  staffUserId     String?
+  staffName       String?
+  reason          String
+  receiptImageUrl String?
+  hasReceiptImage Boolean  @default(false)
+  createdByUserId String
+  createdByName   String?
+  createdAt       DateTime @default(now())
+
+  lake       Lake        @relation(fields: [lakeId], references: [id])
+  shiftClose ShiftClose? @relation(fields: [shiftCloseId], references: [id])
+
+  @@index([lakeId, shiftId])
+  @@index([lakeId, createdAt])
+}
+
+model ShiftTransaction {
+  id              String               @id @default(uuid())
+  lakeId          String
+  shiftId         String
+  type            ShiftTransactionType
+  direction       PaymentDirection
+  paymentMethod   PaymentMethod        @default(CASH)
+  amountVnd       Int
+  sessionId       String?
+  invoiceId       String?
+  pettyCashId     String?
+  category        String?              // ICE_SUPPLIES | RESTOCK_DRINKS_BAIT | STAFF_ADVANCE | OTHER
+  staffUserId     String?
+  note            String?
+  receiptImageUrl String?
+  createdByUserId String
+  createdByName   String?
+  createdAt       DateTime             @default(now())
+
+  lake  Lake  @relation(fields: [lakeId], references: [id])
   shift Shift @relation(fields: [shiftId], references: [id])
+
+  @@index([lakeId, shiftId, type])
+  @@index([lakeId, createdAt])
+  @@index([lakeId, sessionId])
+}
+
+model PondPricingSettings {
+  id                    String   @id @default(uuid())
+  lakeId                String   @unique
+  baseTicketPriceVnd    Int      @default(320000)
+  maxFishSurchargeVnd   Int      @default(200000)
+  surchargeMode         String   @default("BREAK_EVEN") // FLAT | BREAK_EVEN | WEIGHT_THRESHOLD
+  breakEvenThresholdVnd Int      @default(300000)
+  weightThresholdKg     Float    @default(3.0)
+  extensionMode         String   @default("NEW_TICKET") // NEW_TICKET | MERGE_TICKET
+  fishStockKg           Float    @default(0)
+  fishStockAvgCostPerKg Int      @default(50000)
+  alertWebhookUrl       String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  lake Lake @relation(fields: [lakeId], references: [id])
+}
+
+model MonthlyOperatingCost {
+  id                   String   @id @default(uuid())
+  lakeId               String
+  monthKey             String   // YYYY-MM (UTC+7)
+  fishRestockVnd       Int      @default(0)
+  drinksBaitRestockVnd Int      @default(0)
+  staffSalaryTotalVnd  Int      @default(0)
+  fixedOverheadVnd     Int      @default(0)
+  note                 String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  lake Lake @relation(fields: [lakeId], references: [id])
+
+  @@unique([lakeId, monthKey])
+  @@index([lakeId, monthKey])
+}
+
+model FraudAlert {
+  id           String    @id @default(uuid())
+  lakeId       String
+  shiftId      String?
+  ticketId     String?
+  actorId      String?
+  actorName    String?
+  type         String
+  severity     String    // RED | YELLOW
+  message      String
+  metadata     String?
+  isRead       Boolean   @default(false)
+  digestSentAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  lake Lake @relation(fields: [lakeId], references: [id])
+
+  @@index([lakeId, severity, isRead])
+  @@index([lakeId, createdAt])
+  @@index([lakeId, shiftId])
+}
+
+model PondAlertSettings {
+  id                           String   @id @default(uuid())
+  lakeId                       String   @unique
+  allowStaffViewExpectedCash   Boolean  @default(false)
+  cashDiffThresholdVnd         Int      @default(10000)
+  itemRemoveMinutesThreshold   Int      @default(5)
+  itemRemoveAmountThresholdVnd Int      @default(50000)
+  fishBuybackMaxKg             Float    @default(5.0)
+  zeroCloseMinutesThreshold    Int      @default(10)
+  operatingStartHour           Int      @default(5)
+  operatingEndHour             Int      @default(23)
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  lake Lake @relation(fields: [lakeId], references: [id])
 }
 
 // -----------------------------------------------------------------------------

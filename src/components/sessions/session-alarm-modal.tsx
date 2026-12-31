@@ -64,11 +64,11 @@ export function SessionAlarmModal({ isOpen, onClose }: SessionAlarmModalProps) {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                        aria-label="Quay lại"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer"
                     >
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
-                        </svg>
+                        <span aria-hidden="true">←</span>
+                        <span>Quay lại</span>
                     </button>
                 </div>
 

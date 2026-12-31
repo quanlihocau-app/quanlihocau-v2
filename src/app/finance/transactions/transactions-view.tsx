@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { FinanceNav } from "@/components/finance/finance-nav";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 type Category = { id: string; name: string; type: "IN" | "OUT"; color: string | null; icon: string | null };
 type Account = { id: string; name: string; accountType: "CASH" | "BANK" | "WALLET" };
@@ -171,22 +172,22 @@ export function TransactionsView({
         }
     }
 
-    async function handleCancelTransaction(txId: string) {
-        if (!cancelReason.trim()) {
-            alert("Vui lòng nhập lý do hủy phiếu.");
-            return;
-        }
+    const [cancelModalOpen, setCancelModalOpen] = useState(false);
+    const [cancelError, setCancelError] = useState<string | null>(null);
+
+    async function handleCancelTransaction(txId: string, reason: string) {
         setIsCancelling(true);
+        setCancelError(null);
         try {
             const res = await fetch(`/api/finance/transactions/${txId}`, {
                 method: "DELETE",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ reason: cancelReason.trim() }),
+                body: JSON.stringify({ reason }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || "Không thể hủy phiếu.");
 
-            alert("Đã hủy phiếu thành công. Số dư và báo cáo đã được đảo ngược an toàn.");
+            setCancelModalOpen(false);
             setSelectedTx(null);
             setCancelReason("");
             await Promise.all([
@@ -195,7 +196,7 @@ export function TransactionsView({
                 queryClient.invalidateQueries({ queryKey: ["finance-accounts", lakeId] }),
             ]);
         } catch (err: unknown) {
-            alert(errorMessage(err, "Lỗi khi hủy phiếu."));
+            setCancelError(errorMessage(err, "Lỗi khi hủy phiếu."));
         } finally {
             setIsCancelling(false);
         }
@@ -675,35 +676,54 @@ export function TransactionsView({
                         </div>
 
                         {selectedTx.status !== "CANCELLED" && (
-                            <div className="pt-3 border-t border-slate-100 space-y-2">
-                                <p className="text-xs font-bold text-red-700">Quy trình Hủy phiếu & Hoàn trả dòng tiền:</p>
-                                <input
-                                    type="text"
-                                    placeholder="Nhập lý do hủy phiếu (bắt buộc)..."
-                                    value={cancelReason}
-                                    onChange={(e) => setCancelReason(e.target.value)}
-                                    className="w-full rounded-xl border border-red-200 p-2 text-xs focus:border-red-500 focus:outline-hidden"
-                                />
-                                <div className="flex justify-end gap-2 pt-1">
-                                    <button
-                                        onClick={() => setSelectedTx(null)}
-                                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600"
-                                    >
-                                        Đóng
-                                    </button>
-                                    <button
-                                        disabled={isCancelling}
-                                        onClick={() => handleCancelTransaction(selectedTx.id)}
-                                        className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700"
-                                    >
-                                        {isCancelling ? "Đang hủy..." : "Xác nhận Hủy phiếu"}
-                                    </button>
-                                </div>
+                            <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedTx(null)}
+                                    className="min-h-12 rounded-lg border border-[#E5E7EB] px-4 text-sm font-medium text-[#111827] hover:bg-[#F8FAF8]"
+                                >
+                                    Đóng
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isCancelling}
+                                    onClick={() => {
+                                        setCancelError(null);
+                                        setCancelModalOpen(true);
+                                    }}
+                                    className="min-h-12 rounded-lg bg-[#B91C1C] px-4 text-sm font-semibold text-white hover:bg-[#991B1B]"
+                                >
+                                    Hủy phiếu
+                                </button>
                             </div>
                         )}
                     </div>
                 </div>
             )}
+
+            <ReasonConfirmModal
+                isOpen={cancelModalOpen && Boolean(selectedTx)}
+                actionType="cancel"
+                title="Xác nhận hủy phiếu giao dịch"
+                description={
+                    selectedTx
+                        ? `Hủy phiếu ${selectedTx.code} (${formatMoney(selectedTx.amountVnd)}). Số dư và báo cáo sẽ được tự động đảo ngược an toàn.`
+                        : undefined
+                }
+                defaultReason={cancelReason}
+                confirmLabel="Đồng ý hủy phiếu"
+                isLoading={isCancelling}
+                error={cancelError}
+                onCancel={() => {
+                    setCancelModalOpen(false);
+                    setCancelError(null);
+                }}
+                onConfirm={(reason) => {
+                    if (selectedTx) {
+                        return handleCancelTransaction(selectedTx.id, reason);
+                    }
+                }}
+            />
 
             <MobileBottomNav />
         </div>

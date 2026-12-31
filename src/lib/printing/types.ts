@@ -140,6 +140,19 @@ export interface TestReceiptData {
     time: Date | string;
 }
 
+export interface ShiftHandoverSlipData {
+    shiftCloseId: string;
+    lakeName: string;
+    staffName: string;
+    closedAt: Date | string;
+    actualCashVnd: number;
+    openingFloatVnd: number;
+    denominations?: Partial<Record<string, number>> | null;
+    pettyCashItems?: Array<{ amountVnd: number; reason: string; hasReceiptImage?: boolean }>;
+    handedOverSessions?: Array<{ hutName: string; customerName: string; itemsTotalVnd: number }>;
+    note?: string | null;
+}
+
 export type PrintJobType =
     | "SESSION_TICKET"
     | "PAYMENT_RECEIPT"

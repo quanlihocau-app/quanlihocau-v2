@@ -779,7 +779,26 @@ export function RetailPosForm({
                     className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs modal-backdrop-animate"
                     onClick={onReceiptBackdropClick}
                 >
-                    <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl border border-[#E3E8E3] space-y-4 max-h-[90vh] overflow-y-auto modal-content-animate">
+                    <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl border border-[#E3E8E3] space-y-4 max-h-[90dvh] overflow-y-auto modal-content-animate">
+                        <div className="flex items-center justify-between -mt-1">
+                            <button
+                                type="button"
+                                onClick={resetForNewSale}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#E3E8E3] bg-[#F7F9F5] px-3 py-1.5 text-xs font-bold text-[#1B3B2B] hover:bg-[#E8F3E5] active:scale-95 transition-all cursor-pointer"
+                                aria-label="Quay lại"
+                            >
+                                <span aria-hidden="true">←</span>
+                                <span>Quay lại</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={resetForNewSale}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E3E8E3] bg-white text-[#66716A] hover:bg-[#F7F9F5] hover:text-[#17201A] cursor-pointer"
+                                aria-label="Đóng"
+                            >
+                                ✕
+                            </button>
+                        </div>
                         <div className="text-center space-y-1">
                             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#EBF6ED] text-[#3E9B4F]">
                                 <svg

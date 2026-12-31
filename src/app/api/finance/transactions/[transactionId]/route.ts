@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
+import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
 import { requireTenantContext, AuthenticationError, ForbiddenError } from "@/lib/tenant";
 import { assertFinancialPermission, FINANCE_ROLES } from "@/lib/financial/permissions";
 import { assertClientIdsInLake, publicCustomer } from "@/lib/tenant-scope";
@@ -16,10 +18,7 @@ const updateDraftSchema = z.object({
     description: z.string().trim().min(1).max(255).optional(),
     note: z.string().trim().max(500).nullable().optional(),
     status: z.enum(["DRAFT", "APPROVED"]).optional(),
-});
-
-const cancelSchema = z.object({
-    reason: z.string().trim().min(1, "Lý do hủy phiếu không được để trống.").max(255),
+    reason: actionReasonSchema,
 });
 
 export async function GET(
@@ -117,6 +116,7 @@ export async function PUT(
         });
 
         const approving = parsed.data.status === "APPROVED";
+        const requestMeta = await readRequestMeta();
         const updated = await prisma.$transaction(async (tx) => {
             const draft = await tx.financialTransaction.update({
                 where: { id: transactionId },
@@ -131,33 +131,59 @@ export async function PUT(
                 },
             });
 
+            let finalRecord;
             if (!approving) {
-                return tx.financialTransaction.findFirstOrThrow({
+                finalRecord = await tx.financialTransaction.findFirstOrThrow({
                     where: { id: transactionId },
                     include: { category: true, account: true },
                 });
-            }
-
-            if (draft.paymentId) {
-                return tx.financialTransaction.update({
+            } else if (draft.paymentId) {
+                finalRecord = await tx.financialTransaction.update({
                     where: { id: transactionId },
                     data: { status: "APPROVED", approvedById: tenantContext.userId },
                     include: { category: true, account: true },
                 });
+            } else {
+                finalRecord = await postApprovedCash(tx, {
+                    lakeId,
+                    transactionId,
+                    type: draft.type,
+                    amountVnd: draft.amountVnd,
+                    paymentMethod: draft.paymentMethod,
+                    description: draft.description,
+                    code: draft.code,
+                    occurredAt: draft.transactionDate,
+                    idempotencyKey: draft.idempotencyKey || `approved:${draft.id}`,
+                    approvedById: tenantContext.userId,
+                });
             }
 
-            return postApprovedCash(tx, {
+            await writeStaffAudit(tx, {
                 lakeId,
-                transactionId,
-                type: draft.type,
-                amountVnd: draft.amountVnd,
-                paymentMethod: draft.paymentMethod,
-                description: draft.description,
-                code: draft.code,
-                occurredAt: draft.transactionDate,
-                idempotencyKey: draft.idempotencyKey || `approved:${draft.id}`,
-                approvedById: tenantContext.userId,
+                entityType: "FinancialTransaction",
+                entityId: transactionId,
+                action: "TRANSACTION_UPDATED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: {
+                    amountVnd: txRecord.amountVnd,
+                    paymentMethod: txRecord.paymentMethod,
+                    description: txRecord.description,
+                    status: txRecord.status,
+                },
+                after: {
+                    amountVnd: draft.amountVnd,
+                    paymentMethod: draft.paymentMethod,
+                    description: draft.description,
+                    status: approving ? "APPROVED" : draft.status,
+                },
+                extra: { reason: parsed.data.reason, code: txRecord.code },
+                ip: requestMeta.ip,
+                userAgent: requestMeta.userAgent,
             });
+
+            return finalRecord;
         });
 
         return NextResponse.json({ message: "Đã cập nhật phiếu nháp thành công.", transaction: updated });
@@ -199,16 +225,12 @@ export async function DELETE(
 
         await assertPeriodNotLocked(prisma, lakeId, txRecord.transactionDate);
 
-        let reason = "Người dùng hủy phiếu";
-        try {
-            const body = await request.json();
-            const parsed = cancelSchema.safeParse(body);
-            if (parsed.success) {
-                reason = parsed.data.reason;
-            }
-        } catch {
-            // Safe fallback
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json({ error: reasonCheck.error }, { status: 400 });
         }
+        const reason = reasonCheck.reason;
+        const requestMeta = await readRequestMeta();
 
         const result = await prisma.$transaction(async (tx) => {
             const updated = await tx.financialTransaction.update({
@@ -234,19 +256,29 @@ export async function DELETE(
             }
 
             // Ghi AuditEvent
-            await tx.auditEvent.create({
-                data: {
-                    lakeId,
-                    entityType: "FinancialTransaction",
-                    entityId: transactionId,
-                    action: "TRANSACTION_CANCELLED",
-                    payload: JSON.stringify({
-                        code: txRecord.code,
-                        amountVnd: txRecord.amountVnd,
-                        reason,
-                    }),
-                    createdBy: tenantContext.userId,
+            await writeStaffAudit(tx, {
+                lakeId,
+                entityType: "FinancialTransaction",
+                entityId: transactionId,
+                action: "TRANSACTION_CANCELLED",
+                createdBy: tenantContext.userId,
+                actorName: tenantContext.userName,
+                actorRole: tenantContext.role,
+                before: {
+                    code: txRecord.code,
+                    amountVnd: txRecord.amountVnd,
+                    status: txRecord.status,
                 },
+                after: {
+                    status: "CANCELLED",
+                },
+                extra: {
+                    code: txRecord.code,
+                    amountVnd: txRecord.amountVnd,
+                    reason,
+                },
+                ip: requestMeta.ip,
+                userAgent: requestMeta.userAgent,
             });
 
             return updated;

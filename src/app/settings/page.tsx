@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { Role } from "@/generated/prisma/client";
 import { LakeProfileForm } from "./lake-profile-form";
+import { PricingRulesForm } from "./pricing-rules-form";
 import { prisma } from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
 import { privateRouteMetadata } from "@/lib/metadata";
@@ -157,14 +158,17 @@ export default async function SettingsPage() {
             )}
 
             {lake && (
-                <LakeProfileForm
-                    initialName={lake.name}
-                    initialPhone={lake.contactPhone}
-                    initialBankCode={lake.bankCode}
-                    initialAccountNumber={lake.bankAccountNumber}
-                    initialAccountName={lake.bankAccountName}
-                    canEdit={isOwner}
-                />
+                <>
+                    <LakeProfileForm
+                        initialName={lake.name}
+                        initialPhone={lake.contactPhone}
+                        initialBankCode={lake.bankCode}
+                        initialAccountNumber={lake.bankAccountNumber}
+                        initialAccountName={lake.bankAccountName}
+                        canEdit={isOwner}
+                    />
+                    <PricingRulesForm canEdit={isOwner} />
+                </>
             )}
 
             {/* ── SaaS Subscription Status Card ──────────────────────── */}
@@ -290,12 +294,46 @@ export default async function SettingsPage() {
                     </Link>
                 )}
 
+                <Link href="/chot-ca" className="menu-row">
+                    <div>
+                        <p className="text-[14px] font-semibold text-[#17201A]">Chốt ca &amp; So khớp tiền</p>
+                        <p className="text-[12px] text-[#66716A] mt-0.5">
+                            Đếm tiền thực tế, ghi chi vặt, in phiếu giao ca 58mm &amp; duyệt ca
+                        </p>
+                    </div>
+                    <ChevronRight />
+                </Link>
+
+                {isOwner && (
+                    <Link href="/reports/pnl" className="menu-row">
+                        <div>
+                            <p className="text-[14px] font-semibold text-[#17201A]">Báo cáo Lời / Lỗ Tháng (P&amp;L)</p>
+                            <p className="text-[12px] text-[#66716A] mt-0.5">
+                                3 chỉ số tổng quan, lợi nhuận ròng, giá trị cá tồn &amp; ứng lương NV
+                            </p>
+                        </div>
+                        <ChevronRight />
+                    </Link>
+                )}
+
+                {(isOwner || isManager) && (
+                    <Link href="/canh-bao" className="menu-row">
+                        <div>
+                            <p className="text-[14px] font-semibold text-[#17201A]">Cảnh báo &amp; Lịch sử</p>
+                            <p className="text-[12px] text-[#66716A] mt-0.5">
+                                8 cảnh báo gian lận (Đỏ/Vàng) &amp; cài đặt ngưỡng chốt ca mù
+                            </p>
+                        </div>
+                        <ChevronRight />
+                    </Link>
+                )}
+
                 {(isOwner || isManager) && (
                     <Link href="/settings/nhat-ky" className="menu-row">
                         <div>
-                            <p className="text-[14px] font-semibold text-[#17201A]">Nhật ký thao tác</p>
+                            <p className="text-[14px] font-semibold text-[#17201A]">Lịch sử sửa/hủy vé</p>
                             <p className="text-[12px] text-[#66716A] mt-0.5">
-                                Ai mở vé, sửa bill, đăng nhập — chỉ chủ hồ và quản lý xem
+                                Ai mở vé, sửa bill, hủy vé, đăng nhập — chỉ chủ hồ và quản lý xem
                             </p>
                         </div>
                         <ChevronRight />

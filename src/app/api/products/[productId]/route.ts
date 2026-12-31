@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema, parseActionReasonFromRequest } from "@/lib/action-reason";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
+import { recordFraudAlert } from "@/lib/fraud-alerts";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -50,6 +52,7 @@ const updateProductSchema = z
             .max(200, "Lý do điều chỉnh tối đa 200 ký tự.")
             .optional()
             .nullable(),
+        reason: actionReasonSchema,
     })
     .strict()
     .refine(
@@ -158,9 +161,9 @@ export async function GET(_request: Request, { params }: RouteParams) {
 
         const users = userIds.length
             ? await prisma.user.findMany({
-                  where: { id: { in: userIds } },
-                  select: { id: true, name: true },
-              })
+                where: { id: { in: userIds } },
+                select: { id: true, name: true },
+            })
             : [];
         const userNameMap = new Map(users.map((u) => [u.id, u.name]));
 
@@ -318,6 +321,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 const stockAfter = stockBefore + stockDelta;
                 const cleanReason =
                     data.stockReason?.trim() ||
+                    data.reason ||
                     (data.stockMode === "ADD"
                         ? stockDelta >= 0
                             ? "Nhập thêm hàng vào kho"
@@ -377,20 +381,43 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                         stock: stockAfter,
                     },
                     extra: {
+                        reason: data.reason,
                         ...(stockDelta !== 0
                             ? {
-                                  stockMode: data.stockMode,
-                                  stockDelta,
-                                  stockBefore,
-                                  stockAfter,
-                                  stockReason: cleanReason,
-                                  inventoryMovementId: createdMovementId,
-                              }
+                                stockMode: data.stockMode,
+                                stockDelta,
+                                stockBefore,
+                                stockAfter,
+                                stockReason: cleanReason,
+                                inventoryMovementId: createdMovementId,
+                            }
                             : {}),
                     },
                     ip: meta.ip,
                     userAgent: meta.userAgent,
                 });
+
+                // Fraud Alert #3: MANUAL_PRICE_REDUCED (RED)
+                if (data.priceVnd !== undefined && data.priceVnd < existing.priceVnd) {
+                    await recordFraudAlert(
+                        tx,
+                        {
+                            lakeId: tenantContext.lakeId,
+                            actorId: tenantContext.userId,
+                            actorName: tenantContext.userName,
+                            type: "MANUAL_PRICE_REDUCED",
+                            severity: "RED",
+                            message: `${tenantContext.userName} giảm giá sản phẩm "${existing.name}" từ ${new Intl.NumberFormat("vi-VN").format(existing.priceVnd)}đ xuống ${new Intl.NumberFormat("vi-VN").format(data.priceVnd)}đ. Lý do: "${data.reason}".`,
+                            metadata: {
+                                productId: prod.id,
+                                oldPriceVnd: existing.priceVnd,
+                                newPriceVnd: data.priceVnd,
+                                reason: data.reason,
+                            },
+                        },
+                        { bestEffort: true },
+                    );
+                }
 
                 return { ...prod, stock: stockAfter, stockDelta };
             });
@@ -433,7 +460,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 }
 
-export async function DELETE(_request: Request, { params }: RouteParams) {
+export async function DELETE(request: Request, { params }: RouteParams) {
     try {
         const tenantContext = await requireTenantContext([Role.OWNER]);
 
@@ -442,6 +469,14 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
         if (!idParse.success) {
             return NextResponse.json(
                 { error: "ID sản phẩm không hợp lệ." },
+                { status: 400 },
+            );
+        }
+
+        const reasonCheck = await parseActionReasonFromRequest(request);
+        if (!reasonCheck.ok) {
+            return NextResponse.json(
+                { error: reasonCheck.error },
                 { status: 400 },
             );
         }
@@ -493,7 +528,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
                         deletedAt: now.toISOString(),
                     },
                     extra: {
-                        reason: "Vô hiệu hóa sản phẩm",
+                        reason: reasonCheck.reason,
                     },
                     ip: meta.ip,
                     userAgent: meta.userAgent,

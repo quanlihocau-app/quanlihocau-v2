@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 interface DeactivateMemberButtonProps {
     membershipId: string;
@@ -17,18 +18,13 @@ export function DeactivateMemberButton({
     memberEmail,
 }: DeactivateMemberButtonProps) {
     const router = useRouter();
+    const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
-    async function handleDeactivate() {
-        const confirmed = window.confirm(
-            `Bạn có chắc chắn muốn vô hiệu hóa tài khoản của nhân sự "${memberName}" (${memberEmail}) không?\n\nSau khi vô hiệu hóa, tài khoản này sẽ không còn quyền truy cập và thao tác tại hồ câu nữa.`,
-        );
-
-        if (!confirmed) {
-            return;
-        }
-
+    async function handleConfirmDeactivate(reason: string) {
         setLoading(true);
+        setError(null);
 
         try {
             const res = await fetch(`/api/members/${membershipId}`, {
@@ -38,38 +34,57 @@ export function DeactivateMemberButton({
                 },
                 body: JSON.stringify({
                     action: "DEACTIVATE",
+                    reason,
                 }),
             });
 
             const data = await res.json();
 
             if (!res.ok) {
-                alert(data.error || "Không thể vô hiệu hóa nhân sự.");
+                setError(data.error || "Không thể vô hiệu hóa nhân sự.");
                 return;
             }
 
-            alert(
-                data.message ||
-                    `Đã vô hiệu hóa tài khoản nhân sự "${memberName}" thành công.`,
-            );
+            setOpen(false);
             router.refresh();
         } catch {
-            alert("Lỗi kết nối mạng, vui lòng thử lại sau.");
+            setError("Lỗi kết nối mạng, vui lòng thử lại sau.");
         } finally {
             setLoading(false);
         }
     }
 
     return (
-        <Button
-            type="button"
-            size="sm"
-            variant="danger"
-            isLoading={loading}
-            loadingText="Đang xử lý…"
-            onClick={handleDeactivate}
-        >
-            Vô hiệu hóa
-        </Button>
+        <>
+            <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                isLoading={loading}
+                loadingText="Đang xử lý…"
+                onClick={() => {
+                    setError(null);
+                    setOpen(true);
+                }}
+            >
+                Vô hiệu hóa
+            </Button>
+
+            <ReasonConfirmModal
+                isOpen={open}
+                actionType="delete"
+                title="Xác nhận vô hiệu hóa nhân sự"
+                description={`Vô hiệu hóa tài khoản nhân sự "${memberName}" (${memberEmail}).`}
+                warning="Sau khi vô hiệu hóa, tài khoản này sẽ bị đăng xuất và không còn quyền truy cập tại hồ câu."
+                confirmLabel="Đồng ý vô hiệu hóa"
+                isLoading={loading}
+                error={error}
+                onCancel={() => {
+                    setOpen(false);
+                    setError(null);
+                }}
+                onConfirm={handleConfirmDeactivate}
+            />
+        </>
     );
 }

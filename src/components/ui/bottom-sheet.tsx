@@ -63,43 +63,50 @@ export function BottomSheet({
                 className={`relative my-auto flex max-h-[90dvh] w-full max-w-lg flex-col bg-white overflow-hidden rounded-xl border border-[#E5E7EB] shadow-xl modal-content-animate ${className}`}
                 onClick={(e) => e.stopPropagation()}
             >
-                {/* Header */}
-                {(title || description) && (
-                    <div className="flex items-start justify-between border-b border-[#E5E7EB] bg-[#FFFFFF] px-5 sm:px-6 py-4 shrink-0">
-                        <div>
-                            {title && (
-                                <h3 className="text-base font-bold text-[#111827] font-serif">
-                                    {title}
-                                </h3>
-                            )}
-                            {description && (
-                                <p className="mt-0.5 text-xs text-[#1B3B2B] font-bold uppercase tracking-wider font-serif">
-                                    {description}
-                                </p>
-                            )}
-                        </div>
+                {/* Header — luôn hiển thị nút Quay lại rõ ràng trên mobile */}
+                <div className="flex items-start justify-between gap-2 border-b border-[#E5E7EB] bg-[#FFFFFF] px-4 sm:px-6 py-3.5 shrink-0">
+                    <div className="min-w-0 flex-1">
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label="Đóng"
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F8FAF8] text-[#4B5563] hover:bg-[#E8F0EC] transition-colors cursor-pointer border border-[#E5E7EB]"
+                            aria-label="Quay lại"
+                            className="mb-1.5 inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F8FAF8] px-2.5 py-1 text-xs font-bold text-[#1B3B2B] hover:bg-[#E8F0EC] active:scale-95 transition-all cursor-pointer"
                         >
-                            <svg
-                                className="h-4 w-4"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                strokeWidth={2.2}
-                                stroke="currentColor"
-                            >
-                                <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    d="M6 18 18 6M6 6l12 12"
-                                />
-                            </svg>
+                            <span aria-hidden="true">←</span>
+                            <span>Quay lại</span>
                         </button>
+                        {title && (
+                            <h3 className="text-base font-bold text-[#111827] font-serif">
+                                {title}
+                            </h3>
+                        )}
+                        {description && (
+                            <p className="mt-0.5 text-xs text-[#1B3B2B] font-bold uppercase tracking-wider font-serif">
+                                {description}
+                            </p>
+                        )}
                     </div>
-                )}
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Đóng"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F8FAF8] text-[#4B5563] hover:bg-[#E8F0EC] transition-colors cursor-pointer border border-[#E5E7EB]"
+                    >
+                        <svg
+                            className="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            strokeWidth={2.2}
+                            stroke="currentColor"
+                        >
+                            <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M6 18 18 6M6 6l12 12"
+                            />
+                        </svg>
+                    </button>
+                </div>
 
                 {/* Content */}
                 <div

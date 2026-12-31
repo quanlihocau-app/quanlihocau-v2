@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
 import { AuthenticationError, ForbiddenError, requireTenantContext } from "@/lib/tenant";
 import { prisma } from "@/lib/prisma";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 const schema = z.object({
     name: z.string().trim().min(2, "Tên hồ phải có ít nhất 2 ký tự.").max(100, "Tên hồ không được quá 100 ký tự."),
+    reason: actionReasonSchema,
 });
 
 export async function POST(request: Request) {
@@ -46,6 +48,7 @@ export async function POST(request: Request) {
                 actorRole: tenant.role,
                 before: { name: before?.name },
                 after: { name: lake.name },
+                extra: { reason: parsed.data.reason },
                 ip: meta.ip,
                 userAgent: meta.userAgent,
             });

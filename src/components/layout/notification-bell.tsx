@@ -227,17 +227,21 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                                 </div>
                             ) : (
                                 notifications.map((notif) => {
-                                    const isWarning =
+                                    const isRedAlert =
+                                        notif.title?.includes("🔴") ||
                                         notif.title?.includes("⚠️") ||
                                         notif.title?.includes("Cảnh báo");
+                                    const isYellowDigest = notif.title?.includes("🟡");
                                     return (
                                         <div
                                             key={notif.id}
                                             onClick={() => handleItemClick(notif)}
                                             className={`px-4 py-3.5 text-left transition-colors cursor-pointer hover:bg-[#F8FAF8] ${
                                                 !notif.read
-                                                    ? isWarning
+                                                    ? isRedAlert
                                                         ? "bg-red-50 border-l-4 border-l-[#B91C1C]"
+                                                        : isYellowDigest
+                                                        ? "bg-amber-50 border-l-4 border-l-[#92400E]"
                                                         : "bg-[#E8F0EC]/70 border-l-4 border-l-[#15803D]"
                                                     : "bg-white"
                                             }`}
@@ -245,7 +249,11 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                                             <div className="flex items-start justify-between gap-2">
                                                 <p
                                                     className={`text-sm font-bold leading-snug break-words ${
-                                                        isWarning ? "text-[#B91C1C]" : "text-[#111827]"
+                                                        isRedAlert
+                                                            ? "text-[#B91C1C]"
+                                                            : isYellowDigest
+                                                            ? "text-[#92400E]"
+                                                            : "text-[#111827]"
                                                     }`}
                                                 >
                                                     {notif.title || "Thông báo hệ thống"}
@@ -266,14 +274,20 @@ export function NotificationBell({ theme = "dark" }: NotificationBellProps) {
                         </div>
 
                         {/* Footer */}
-                        <div className="border-t border-[#E5E7EB] bg-[#F8FAF8] px-4 py-3 text-center shrink-0">
+                        <div className="border-t border-[#E5E7EB] bg-[#F8FAF8] px-4 py-3 flex items-center justify-between gap-2 shrink-0">
                             <Link
-                                href="/settings/nhat-ky?risk=SUSPICIOUS"
+                                href="/canh-bao"
                                 onClick={() => setIsOpen(false)}
-                                className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#1B3B2B] hover:text-[#15803D]"
+                                className="inline-flex items-center gap-1 text-xs font-bold text-[#B91C1C] hover:underline"
                             >
-                                <span>Xem toàn bộ Nhật ký thao tác</span>
-                                <span>→</span>
+                                <span>Cảnh báo &amp; Lịch sử</span>
+                            </Link>
+                            <Link
+                                href="/chot-ca"
+                                onClick={() => setIsOpen(false)}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-[#1B3B2B] hover:text-[#15803D]"
+                            >
+                                <span>So khớp cuối ca →</span>
                             </Link>
                         </div>
                     </div>

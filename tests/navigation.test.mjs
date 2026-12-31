@@ -89,6 +89,8 @@ test("Session deep links select their own tenant-loaded session; unknown IDs nev
         const h = hookHarness();
         const { SessionsClient } = load("src/app/sessions/sessions-client.tsx", {
             react: h.react, "next/link": Link, "next/dynamic": () => "modal", "next/navigation": { useRouter: () => ({}) },
+            "@/components/shifts/quick-petty-cash-modal": { QuickPettyCashModal: "quick-petty-cash-modal" },
+            "@/components/ui/reason-confirm-modal": { ReasonConfirmModal: "reason-confirm-modal" },
             "./session-actions": { SessionActions: "session-actions" },
             "@/lib/money": { sessionBalancePresentation: () => ({}) },
             "./session-grid-card": { SessionGridCard: "session-card", computeSessionFinancials: () => ({}), formatVnd: String, formatDuration: String, formatDateTime: String, formatOvertimeDuration: String },

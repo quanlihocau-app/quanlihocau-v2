@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FinanceNav } from "@/components/finance/finance-nav";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
+import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 
 type Category = { id: string; name: string; type: "IN" | "OUT"; parentId: string | null; isActive: boolean; isSystem: boolean; color: string | null; icon: string | null; code: string | null; parent?: { id: string; name: string } | null; children?: { id: string; name: string; type: "IN" | "OUT"; color: string | null; icon: string | null; isActive: boolean }[]; _count?: { transactions: number } };
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
@@ -82,37 +83,63 @@ export function CategoriesView({
         }
     }
 
-    async function handleToggleActive(category: Category) {
+    const [pendingToggleCat, setPendingToggleCat] = useState<Category | null>(null);
+    const [pendingDeleteCat, setPendingDeleteCat] = useState<Category | null>(null);
+    const [catActionLoading, setCatActionLoading] = useState(false);
+    const [catActionError, setCatActionError] = useState<string | null>(null);
+
+    function handleToggleActive(category: Category) {
+        setCatActionError(null);
+        setPendingToggleCat(category);
+    }
+
+    async function confirmToggleActive(reason: string) {
+        if (!pendingToggleCat) return;
+        setCatActionLoading(true);
+        setCatActionError(null);
         try {
-            const res = await fetch(`/api/finance/categories/${category.id}`, {
+            const res = await fetch(`/api/finance/categories/${pendingToggleCat.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ isActive: !category.isActive }),
+                body: JSON.stringify({ isActive: !pendingToggleCat.isActive, reason }),
             });
             if (!res.ok) {
                 const j = await res.json();
                 throw new Error(j.error);
             }
+            setPendingToggleCat(null);
             await queryClient.invalidateQueries({ queryKey: ["finance-categories-all", lakeId] });
         } catch (err: unknown) {
-            alert(errorMessage(err, "Không thể cập nhật danh mục."));
+            setCatActionError(errorMessage(err, "Không thể cập nhật danh mục."));
+        } finally {
+            setCatActionLoading(false);
         }
     }
 
-    async function handleDeleteCategory(category: Category) {
-        if (!confirm(`Bạn có chắc chắn muốn xóa danh mục "${category.name}"?`)) return;
+    function handleDeleteCategory(category: Category) {
+        setCatActionError(null);
+        setPendingDeleteCat(category);
+    }
 
+    async function confirmDeleteCategory(reason: string) {
+        if (!pendingDeleteCat) return;
+        setCatActionLoading(true);
+        setCatActionError(null);
         try {
-            const res = await fetch(`/api/finance/categories/${category.id}`, {
+            const res = await fetch(`/api/finance/categories/${pendingDeleteCat.id}`, {
                 method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || "Lỗi khi xóa danh mục.");
 
-            alert(json.message);
+            setPendingDeleteCat(null);
             await queryClient.invalidateQueries({ queryKey: ["finance-categories-all", lakeId] });
         } catch (err: unknown) {
-            alert(errorMessage(err, "Không thể xóa danh mục."));
+            setCatActionError(errorMessage(err, "Không thể xóa danh mục."));
+        } finally {
+            setCatActionLoading(false);
         }
     }
 
@@ -332,6 +359,48 @@ export function CategoriesView({
                     </div>
                 </div>
             )}
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingToggleCat)}
+                actionType="edit"
+                title={
+                    pendingToggleCat?.isActive
+                        ? "Xác nhận tắt danh mục"
+                        : "Xác nhận bật lại danh mục"
+                }
+                description={
+                    pendingToggleCat
+                        ? `Thay đổi trạng thái hoạt động của danh mục "${pendingToggleCat.name}".`
+                        : undefined
+                }
+                confirmLabel="Đồng ý"
+                isLoading={catActionLoading}
+                error={catActionError}
+                onCancel={() => {
+                    setPendingToggleCat(null);
+                    setCatActionError(null);
+                }}
+                onConfirm={confirmToggleActive}
+            />
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingDeleteCat)}
+                actionType="delete"
+                title="Xác nhận xóa danh mục"
+                description={
+                    pendingDeleteCat
+                        ? `Xóa danh mục "${pendingDeleteCat.name}" khỏi cấu hình thu chi.`
+                        : undefined
+                }
+                confirmLabel="Đồng ý xóa"
+                isLoading={catActionLoading}
+                error={catActionError}
+                onCancel={() => {
+                    setPendingDeleteCat(null);
+                    setCatActionError(null);
+                }}
+                onConfirm={confirmDeleteCategory}
+            />
 
             <MobileBottomNav />
         </div>

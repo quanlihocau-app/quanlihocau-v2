@@ -14,6 +14,10 @@ import {
     type LakeRolePermissionsConfig,
 } from "@/lib/role-permissions";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import {
+    ReasonConfirmModal,
+    type ReasonConfirmActionType,
+} from "@/components/ui/reason-confirm-modal";
 
 interface RolePermissionsMatrixProps {
     lakeName: string;
@@ -141,6 +145,16 @@ export function RolePermissionsMatrix({
         });
     }
 
+    const [pendingAction, setPendingAction] = useState<{
+        actionType: ReasonConfirmActionType;
+        title: string;
+        description: string;
+        confirmLabel: string;
+        run: (reason: string) => Promise<void>;
+    } | null>(null);
+    const [confirmLoading, setConfirmLoading] = useState(false);
+    const [confirmError, setConfirmError] = useState<string | null>(null);
+
     async function persistConfig(
         nextStaffLabel: string,
         nextManagerLabel: string,
@@ -148,6 +162,7 @@ export function RolePermissionsMatrix({
         nextManagerPerms: AppPermissionKey[],
         nextCustomRoles: CustomRoleProfile[],
         successText: string,
+        reason: string,
     ) {
         setError(null);
         setSuccessMessage(null);
@@ -162,6 +177,7 @@ export function RolePermissionsMatrix({
                 managerPermissions: nextManagerPerms,
                 customRoles: nextCustomRoles,
                 memberCustomRoleMap: initialConfig.memberCustomRoleMap,
+                reason,
             }),
         });
 
@@ -174,47 +190,63 @@ export function RolePermissionsMatrix({
         router.refresh();
     }
 
-    async function handleSaveMatrix() {
-        setSavingMatrix(true);
-        try {
-            await persistConfig(
-                staffRoleLabel,
-                managerRoleLabel,
-                Array.from(staffPerms),
-                Array.from(managerPerms),
-                customRoles,
-                "Đã lưu bảng tích phân quyền Nhân viên & Quản lý thành công.",
-            );
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Lỗi kết nối mạng.");
-        } finally {
-            setSavingMatrix(false);
-        }
+    function handleSaveMatrix() {
+        setConfirmError(null);
+        setPendingAction({
+            actionType: "edit",
+            title: "Xác nhận lưu bảng phân quyền",
+            description: "Áp dụng thay đổi phân quyền cho nhóm Nhân viên & Quản lý.",
+            confirmLabel: "Đồng ý lưu",
+            run: async (reason) => {
+                setSavingMatrix(true);
+                try {
+                    await persistConfig(
+                        staffRoleLabel,
+                        managerRoleLabel,
+                        Array.from(staffPerms),
+                        Array.from(managerPerms),
+                        customRoles,
+                        "Đã lưu bảng tích phân quyền Nhân viên & Quản lý thành công.",
+                        reason,
+                    );
+                } finally {
+                    setSavingMatrix(false);
+                }
+            },
+        });
     }
 
-    async function handleResetDefaultMatrix() {
-        const defaultStaff = [...DEFAULT_STAFF_PERMISSIONS];
-        const defaultManager = [...DEFAULT_MANAGER_PERMISSIONS];
-        setStaffRoleLabel("Nhân viên (STAFF)");
-        setManagerRoleLabel("Quản lý (MANAGER)");
-        setStaffPerms(new Set(defaultStaff));
-        setManagerPerms(new Set(defaultManager));
+    function handleResetDefaultMatrix() {
+        setConfirmError(null);
+        setPendingAction({
+            actionType: "edit",
+            title: "Xác nhận khôi phục phân quyền mặc định",
+            description: "Khôi phục toàn bộ bảng phân quyền về thiết lập mặc định của hệ thống.",
+            confirmLabel: "Đồng ý khôi phục",
+            run: async (reason) => {
+                const defaultStaff = [...DEFAULT_STAFF_PERMISSIONS];
+                const defaultManager = [...DEFAULT_MANAGER_PERMISSIONS];
+                setStaffRoleLabel("Nhân viên (STAFF)");
+                setManagerRoleLabel("Quản lý (MANAGER)");
+                setStaffPerms(new Set(defaultStaff));
+                setManagerPerms(new Set(defaultManager));
 
-        setSavingMatrix(true);
-        try {
-            await persistConfig(
-                "Nhân viên (STAFF)",
-                "Quản lý (MANAGER)",
-                defaultStaff,
-                defaultManager,
-                customRoles,
-                "Đã khôi phục bảng phân quyền mặc định chuẩn của hệ thống.",
-            );
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Lỗi kết nối mạng.");
-        } finally {
-            setSavingMatrix(false);
-        }
+                setSavingMatrix(true);
+                try {
+                    await persistConfig(
+                        "Nhân viên (STAFF)",
+                        "Quản lý (MANAGER)",
+                        defaultStaff,
+                        defaultManager,
+                        customRoles,
+                        "Đã khôi phục bảng phân quyền mặc định chuẩn của hệ thống.",
+                        reason,
+                    );
+                } finally {
+                    setSavingMatrix(false);
+                }
+            },
+        });
     }
 
     function openCreateCustomRole(template?: (typeof PRESET_TEMPLATES)[number]) {
@@ -239,7 +271,7 @@ export function RolePermissionsMatrix({
         setError(null);
     }
 
-    async function handleSaveCustomRole() {
+    function handleSaveCustomRole() {
         if (!customName.trim()) {
             setError("Vui lòng nhập tên phân quyền (ví dụ: Thu ngân ca sáng, Nhân viên cân cá…).");
             return;
@@ -262,50 +294,66 @@ export function RolePermissionsMatrix({
             ? customRoles.map((r) => (r.id === editingRoleId ? newProfile : r))
             : [...customRoles, newProfile];
 
-        setSavingCustom(true);
-        try {
-            await persistConfig(
-                staffRoleLabel,
-                managerRoleLabel,
-                Array.from(staffPerms),
-                Array.from(managerPerms),
-                nextCustomRoles,
-                editingRoleId
-                    ? `Đã cập nhật phân quyền "${newProfile.name}" thành công.`
-                    : `Đã tạo phân quyền mới "${newProfile.name}" thành công.`,
-            );
-            setCustomRoles(nextCustomRoles);
-            setShowRoleBuilder(false);
-            setEditingRoleId(null);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Lỗi kết nối mạng.");
-        } finally {
-            setSavingCustom(false);
-        }
+        setConfirmError(null);
+        setPendingAction({
+            actionType: "edit",
+            title: editingRoleId ? "Xác nhận sửa nhóm phân quyền" : "Xác nhận tạo nhóm phân quyền",
+            description: `Lưu nhóm phân quyền "${newProfile.name}" với ${newProfile.permissions.length} quyền hạn.`,
+            confirmLabel: "Đồng ý lưu",
+            run: async (reason) => {
+                setSavingCustom(true);
+                try {
+                    await persistConfig(
+                        staffRoleLabel,
+                        managerRoleLabel,
+                        Array.from(staffPerms),
+                        Array.from(managerPerms),
+                        nextCustomRoles,
+                        editingRoleId
+                            ? `Đã cập nhật phân quyền "${newProfile.name}" thành công.`
+                            : `Đã tạo phân quyền mới "${newProfile.name}" thành công.`,
+                        reason,
+                    );
+                    setCustomRoles(nextCustomRoles);
+                    setShowRoleBuilder(false);
+                    setEditingRoleId(null);
+                } finally {
+                    setSavingCustom(false);
+                }
+            },
+        });
     }
 
-    async function handleDeleteCustomRole(roleId: string, roleName: string) {
+    function handleDeleteCustomRole(roleId: string, roleName: string) {
         const nextCustomRoles = customRoles.filter((r) => r.id !== roleId);
-        setSavingCustom(true);
-        try {
-            await persistConfig(
-                staffRoleLabel,
-                managerRoleLabel,
-                Array.from(staffPerms),
-                Array.from(managerPerms),
-                nextCustomRoles,
-                `Đã xóa phân quyền "${roleName}".`,
-            );
-            setCustomRoles(nextCustomRoles);
-            if (editingRoleId === roleId) {
-                setShowRoleBuilder(false);
-                setEditingRoleId(null);
-            }
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Lỗi kết nối mạng.");
-        } finally {
-            setSavingCustom(false);
-        }
+        setConfirmError(null);
+        setPendingAction({
+            actionType: "delete",
+            title: "Xác nhận xóa nhóm phân quyền",
+            description: `Xóa nhóm phân quyền tùy chỉnh "${roleName}".`,
+            confirmLabel: "Đồng ý xóa",
+            run: async (reason) => {
+                setSavingCustom(true);
+                try {
+                    await persistConfig(
+                        staffRoleLabel,
+                        managerRoleLabel,
+                        Array.from(staffPerms),
+                        Array.from(managerPerms),
+                        nextCustomRoles,
+                        `Đã xóa phân quyền "${roleName}".`,
+                        reason,
+                    );
+                    setCustomRoles(nextCustomRoles);
+                    if (editingRoleId === roleId) {
+                        setShowRoleBuilder(false);
+                        setEditingRoleId(null);
+                    }
+                } finally {
+                    setSavingCustom(false);
+                }
+            },
+        });
     }
 
     return (
@@ -830,6 +878,35 @@ export function RolePermissionsMatrix({
                     </button>
                 </div>
             </section>
+
+            <ReasonConfirmModal
+                isOpen={Boolean(pendingAction)}
+                actionType={pendingAction?.actionType ?? "edit"}
+                title={pendingAction?.title ?? "Xác nhận thao tác"}
+                description={pendingAction?.description}
+                confirmLabel={pendingAction?.confirmLabel ?? "Đồng ý"}
+                isLoading={confirmLoading}
+                error={confirmError}
+                onCancel={() => {
+                    setPendingAction(null);
+                    setConfirmError(null);
+                }}
+                onConfirm={async (reason) => {
+                    if (!pendingAction) return;
+                    setConfirmLoading(true);
+                    setConfirmError(null);
+                    try {
+                        await pendingAction.run(reason);
+                        setPendingAction(null);
+                    } catch (err) {
+                        setConfirmError(
+                            err instanceof Error ? err.message : "Lỗi kết nối mạng.",
+                        );
+                    } finally {
+                        setConfirmLoading(false);
+                    }
+                }}
+            />
         </div>
     );
 }

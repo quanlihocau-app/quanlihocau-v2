@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
+import { actionReasonSchema } from "@/lib/action-reason";
 import { AuthenticationError, ForbiddenError, requireTenantContext } from "@/lib/tenant";
 import { prisma } from "@/lib/prisma";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
     currentPassword: z.string().optional(),
     newPassword: z.string().min(6, "Mật khẩu mới phải có ít nhất 6 ký tự.").max(100),
+    reason: actionReasonSchema,
 });
 
 export async function POST(request: Request) {
@@ -66,6 +68,7 @@ export async function POST(request: Request) {
                 actorRole: tenant.role,
                 before: { passwordChanged: false },
                 after: { passwordChanged: true },
+                extra: { reason: parsed.data.reason },
                 ip: meta.ip,
                 userAgent: meta.userAgent,
             });

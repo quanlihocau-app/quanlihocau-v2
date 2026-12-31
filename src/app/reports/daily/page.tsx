@@ -2,7 +2,9 @@ import { getPageSession } from "@/lib/server-session";
 import { redirect } from "next/navigation";
 
 import { Role } from "@/generated/prisma/client";
+import { getPondAlertSettings } from "@/lib/fraud-alerts";
 import { loadShiftReport } from "@/lib/reports/shift-report";
+import { canRoleViewExpectedCash } from "@/lib/shift-blind-close";
 import { getTenantContext } from "@/lib/tenant";
 
 import { DailyReportView } from "./daily-report-view";
@@ -36,6 +38,11 @@ export default async function DailyReportPage({ searchParams }: PageProps) {
                 </div>
             </main>
         );
+    }
+
+    const alertSettings = await getPondAlertSettings(tenantContext.lakeId);
+    if (!canRoleViewExpectedCash(tenantContext.role, alertSettings.allowStaffViewExpectedCash)) {
+        redirect("/chot-ca");
     }
 
     const { shiftId } = await searchParams;

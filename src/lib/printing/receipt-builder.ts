@@ -3,6 +3,7 @@ import {
     PaymentReceiptData,
     PrinterConfig,
     SessionTicketData,
+    ShiftHandoverSlipData,
     TestReceiptData,
 } from "./types";
 
@@ -268,6 +269,89 @@ export function buildTestReceiptEscPos(
     builder.align("center");
     builder.qrCode("QUANLIHOCAU-TEST-OK", 4);
     builder.bold(true).text("MAY IN SAN SANG HOAT DONG!").feed(1).bold(false);
+    builder.feed(3);
+    builder.cut();
+
+    return builder.build();
+}
+
+export function buildShiftHandoverSlipEscPos(
+    data: ShiftHandoverSlipData,
+    config?: Partial<PrinterConfig>,
+): Uint8Array {
+    const charsPerLine = config?.charsPerLine ?? 32;
+    const encoding = config?.encoding ?? "ascii-normalized";
+    const builder = new EscPosBuilder(charsPerLine, encoding);
+
+    builder.align("center");
+    builder.bold(true).text(data.lakeName.toUpperCase()).feed(1);
+    builder.size(1, 2).text("PHIEU BAN GIAO CA").feed(1);
+    builder.size(1, 1).bold(false);
+    builder.divider("=");
+
+    builder.align("left");
+    builder.twoCols("Nhan vien:", data.staffName);
+    builder.twoCols("Gio chot:", formatDateTime(data.closedAt));
+    builder.divider("-");
+
+    // Chi tiet menh gia (neu co)
+    if (data.denominations) {
+        const entries = Object.entries(data.denominations)
+            .map(([denom, count]) => [Number(denom), Number(count)] as const)
+            .filter(([denom, count]) => denom > 0 && count > 0)
+            .sort((a, b) => b[0] - a[0]);
+
+        if (entries.length > 0) {
+            builder.bold(true).text("CHI TIET MENH GIA:").feed(1).bold(false);
+            for (const [denom, count] of entries) {
+                builder.twoCols(
+                    `${formatVnd(denom)} x ${count}`,
+                    formatVnd(denom * count),
+                );
+            }
+            builder.divider("-");
+        }
+    }
+
+    builder.bold(true);
+    builder.twoCols("Tien mat dem duoc:", formatVnd(data.actualCashVnd));
+    builder.bold(false);
+    builder.twoCols("Tien le de lai ket:", formatVnd(data.openingFloatVnd));
+
+    // Chi vat
+    const pettyItems = data.pettyCashItems ?? [];
+    if (pettyItems.length > 0) {
+        builder.divider("-");
+        builder.bold(true).text(`CHI VAT TAI HO (${pettyItems.length}):`).feed(1).bold(false);
+        let pettyTotal = 0;
+        for (const item of pettyItems) {
+            pettyTotal += item.amountVnd;
+            builder.twoCols(item.reason.slice(0, 18), formatVnd(item.amountVnd));
+        }
+        builder.twoCols("Tong chi vat:", formatVnd(pettyTotal));
+    }
+
+    // O ban giao sang ca sau
+    const handedOver = data.handedOverSessions ?? [];
+    if (handedOver.length > 0) {
+        builder.divider("-");
+        builder.bold(true).text(`O BAN GIAO CA SAU (${handedOver.length}):`).feed(1).bold(false);
+        for (const s of handedOver) {
+            const label = `${s.hutName} - ${s.customerName}`.slice(0, 20);
+            const right = s.itemsTotalVnd > 0 ? formatVnd(s.itemsTotalVnd) : "Dang cau";
+            builder.twoCols(label, right);
+        }
+    }
+
+    if (data.note) {
+        builder.divider("-");
+        builder.text(`Ghi chu: ${data.note}`).feed(1);
+    }
+
+    builder.divider("=");
+    builder.align("center");
+    builder.text("Da gui cho Chu ho kiem tra").feed(1);
+    builder.text("Ky ten: ....................").feed(2);
     builder.feed(3);
     builder.cut();
 

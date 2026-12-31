@@ -1,10 +1,18 @@
+import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { InvoiceStatus, Prisma, Role, SessionStatus } from "@/generated/prisma/client";
+import { validateActionReason } from "@/lib/action-reason";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
+import {
+    getPondAlertSettings,
+    recordFraudAlert,
+    shouldTriggerZeroQuickClose,
+} from "@/lib/fraud-alerts";
 import { syncInvoiceTotals } from "@/lib/invoice-totals";
 import { refundsDueByMethod } from "@/lib/money";
+import { recordShiftTransaction } from "@/lib/pos/shift-ledger";
 import { prisma } from "@/lib/prisma";
 import {
     AuthenticationError,
@@ -17,6 +25,10 @@ const actionSchema = z.object({
     action: z.enum(["COMPLETE", "CANCEL"], {
         message: 'Hành động phải là "COMPLETE" hoặc "CANCEL".',
     }),
+    reason: z.string().trim().max(500).optional(),
+    customRefundVnd: z.number().int().min(0).optional(),
+    refundMethod: z.enum(["CASH", "BANK_TRANSFER"]).optional(),
+    ownerPassword: z.string().max(128).optional(),
     settlement: z
         .object({
             amountVnd: z.number().int().nonnegative().optional(),
@@ -37,7 +49,7 @@ interface RouteParams {
 }
 
 const ROLE_COMPLETE = [Role.OWNER, Role.MANAGER, Role.STAFF];
-const ROLE_CANCEL = [Role.OWNER, Role.MANAGER];
+const ROLE_CANCEL = [Role.OWNER, Role.MANAGER, Role.STAFF];
 
 const MAX_RETRIES = 3;
 
@@ -63,6 +75,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
         }
 
         const { action } = parsed.data;
+        let cancelReason: string | null = null;
+        if (action === "CANCEL") {
+            const reasonCheck = validateActionReason(parsed.data.reason);
+            if (!reasonCheck.ok) {
+                return NextResponse.json({ error: reasonCheck.error }, { status: 400 });
+            }
+            cancelReason = reasonCheck.reason;
+        }
         const requestMeta = await readRequestMeta();
 
         // RBAC: CANCEL requires OWNER/MANAGER; COMPLETE allows STAFF too
@@ -312,15 +332,27 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                                 }, 0);
 
                                 if (parsed.data.settlement?.amountVnd && parsed.data.settlement.amountVnd > 0) {
+                                    const payMethod = parsed.data.settlement.paymentMethod || "CASH";
                                     const newPayment = await tx.payment.create({
                                         data: {
                                             lakeId: tenantContext.lakeId,
                                             invoiceId: finalInvoice.id,
                                             amountVnd: parsed.data.settlement.amountVnd,
-                                            method: parsed.data.settlement.paymentMethod || "CASH",
+                                            method: payMethod,
                                             direction: "IN",
                                             idempotencyKey: crypto.randomUUID(),
                                         },
+                                    });
+                                    await recordShiftTransaction(tx, {
+                                        lakeId: tenantContext.lakeId,
+                                        type: "THU_PHAT_SINH",
+                                        paymentMethod: payMethod,
+                                        amountVnd: parsed.data.settlement.amountVnd,
+                                        sessionId: session.id,
+                                        invoiceId: finalInvoice.id,
+                                        note: parsed.data.settlement.note || "Thu phát sinh lúc trả cần",
+                                        createdByUserId: tenantContext.userId,
+                                        createdByName: tenantContext.userName,
                                     });
                                     netPaid += parsed.data.settlement.amountVnd;
                                     invPayments.push({
@@ -330,15 +362,27 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                                         direction: "IN",
                                     });
                                 } else if (parsed.data.settlement?.refundVnd && parsed.data.settlement.refundVnd > 0) {
+                                    const refundMethod = parsed.data.settlement.paymentMethod || "CASH";
                                     const newPayment = await tx.payment.create({
                                         data: {
                                             lakeId: tenantContext.lakeId,
                                             invoiceId: finalInvoice.id,
                                             amountVnd: parsed.data.settlement.refundVnd,
-                                            method: parsed.data.settlement.paymentMethod || "CASH",
+                                            method: refundMethod,
                                             direction: "OUT",
                                             idempotencyKey: crypto.randomUUID(),
                                         },
+                                    });
+                                    await recordShiftTransaction(tx, {
+                                        lakeId: tenantContext.lakeId,
+                                        type: "CHI_TRA_CA",
+                                        paymentMethod: refundMethod,
+                                        amountVnd: parsed.data.settlement.refundVnd,
+                                        sessionId: session.id,
+                                        invoiceId: finalInvoice.id,
+                                        note: parsed.data.settlement.note || "Chi trả tiền cá lúc trả cần",
+                                        createdByUserId: tenantContext.userId,
+                                        createdByName: tenantContext.userName,
                                     });
                                     netPaid -= parsed.data.settlement.refundVnd;
                                     invPayments.push({
@@ -378,27 +422,71 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 
                         let cancelRefundVnd = 0;
                         if (action === "CANCEL") {
+                            // Phần 7: STAFF chỉ được hủy trong vòng 30 phút; quá 30 phút bắt buộc mật khẩu Chủ hồ
+                            if (tenantContext.role === Role.STAFF) {
+                                const elapsedMin = (endedAt.getTime() - session.startAt.getTime()) / 60000;
+                                if (elapsedMin > 30) {
+                                    const pwd = parsed.data.ownerPassword?.trim() || "";
+                                    if (!pwd) {
+                                        throw new Error("OWNER_PASSWORD_REQUIRED");
+                                    }
+                                    const ownerMember = await tx.membership.findFirst({
+                                        where: { lakeId: tenantContext.lakeId, role: Role.OWNER, deletedAt: null },
+                                        include: { user: { select: { passwordHash: true } } },
+                                    });
+                                    const hash = ownerMember?.user?.passwordHash;
+                                    if (!hash || !(await bcrypt.compare(pwd, hash))) {
+                                        throw new Error("OWNER_PASSWORD_INVALID");
+                                    }
+                                }
+                            }
+
                             const existingInvoice = await tx.invoice.findFirst({
                                 where: {
                                     fishingSessionId: session.id,
                                     lakeId: tenantContext.lakeId,
                                 },
-                                include: { payments: true },
+                                include: { payments: true, lines: true },
                             });
                             if (existingInvoice && existingInvoice.status !== InvoiceStatus.VOIDED) {
-                                const refunds = refundsDueByMethod(existingInvoice.payments);
-                                for (const refund of refunds) {
+                                const drinksVnd = existingInvoice.lines
+                                    .filter((l) => Boolean(l.productId))
+                                    .reduce((s, l) => s + Math.max(0, l.totalVnd), 0);
+                                const rawRefunds = refundsDueByMethod(existingInvoice.payments);
+                                const totalPaidBefore = rawRefunds.reduce((s, r) => s + r.amountVnd, 0);
+                                const defaultRefundAfterDrinks = Math.max(0, totalPaidBefore - drinksVnd);
+                                const desiredRefund =
+                                    parsed.data.customRefundVnd !== undefined
+                                        ? Math.min(totalPaidBefore, parsed.data.customRefundVnd)
+                                        : defaultRefundAfterDrinks;
+
+                                if (desiredRefund > 0) {
+                                    const chosenMethod =
+                                        parsed.data.refundMethod ||
+                                        rawRefunds[0]?.method ||
+                                        "CASH";
                                     await tx.payment.create({
                                         data: {
                                             lakeId: tenantContext.lakeId,
                                             invoiceId: existingInvoice.id,
-                                            amountVnd: refund.amountVnd,
-                                            method: refund.method,
+                                            amountVnd: desiredRefund,
+                                            method: chosenMethod,
                                             direction: "OUT",
                                             idempotencyKey: crypto.randomUUID(),
                                         },
                                     });
-                                    cancelRefundVnd += refund.amountVnd;
+                                    await recordShiftTransaction(tx, {
+                                        lakeId: tenantContext.lakeId,
+                                        type: "HOAN_HUY_VE",
+                                        paymentMethod: chosenMethod,
+                                        amountVnd: desiredRefund,
+                                        sessionId: session.id,
+                                        invoiceId: existingInvoice.id,
+                                        note: `Hoàn hủy vé (${cancelReason ?? ""})`,
+                                        createdByUserId: tenantContext.userId,
+                                        createdByName: tenantContext.userName,
+                                    });
+                                    cancelRefundVnd = desiredRefund;
                                 }
                                 await syncInvoiceTotals(tx, existingInvoice.id, tenantContext.lakeId, {
                                     forceStatus: "VOIDED",
@@ -418,9 +506,10 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                                     },
                                     after: { status: "VOIDED", refundedVnd: cancelRefundVnd },
                                     extra: {
-                                        reason: "Huỷ phiên câu đang mở",
+                                        reason: cancelReason || "Huỷ phiên câu đang mở",
                                         sessionId: session.id,
-                                        refunds,
+                                        drinksDeductedVnd: drinksVnd,
+                                        refundedVnd: cancelRefundVnd,
                                     },
                                     ip: requestMeta.ip,
                                     userAgent: requestMeta.userAgent,
@@ -484,6 +573,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                                 endedAt: endedAt.toISOString(),
                             },
                             extra: {
+                                ...(cancelReason ? { reason: cancelReason } : {}),
                                 endedAt: endedAt.toISOString(),
                                 hutIds,
                                 settlement: parsed.data.settlement || null,
@@ -492,6 +582,69 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                             ip: requestMeta.ip,
                             userAgent: requestMeta.userAgent,
                         });
+
+                        // Fraud Alerts #1 (TICKET_CANCELLED RED) & #5 (ZERO_VND_QUICK_CLOSE YELLOW)
+                        const alertSettings = await getPondAlertSettings(tenantContext.lakeId, tx);
+                        const openedMinutes = Math.max(
+                            0,
+                            Math.round((endedAt.getTime() - session.startAt.getTime()) / 60000),
+                        );
+                        const hutNamesLabel =
+                            session.hutLinks.map((hl) => hl.hut.name).join(", ") || "Tự do";
+
+                        if (action === "CANCEL") {
+                            await recordFraudAlert(
+                                tx,
+                                {
+                                    lakeId: tenantContext.lakeId,
+                                    ticketId: session.id,
+                                    actorId: tenantContext.userId,
+                                    actorName: tenantContext.userName,
+                                    type: "TICKET_CANCELLED",
+                                    severity: "RED",
+                                    message: `${tenantContext.userName} đã hủy vé tại ${hutNamesLabel} sau khi mở ${openedMinutes} phút. Lý do: "${cancelReason ?? ""}".`,
+                                    metadata: {
+                                        sessionId: session.id,
+                                        hutNames: hutNamesLabel,
+                                        openedMinutes,
+                                        reason: cancelReason,
+                                        refundedVnd: cancelRefundVnd,
+                                    },
+                                },
+                                { bestEffort: true },
+                            );
+                        } else if (action === "COMPLETE") {
+                            const totalPaidIn = invPayments.reduce(
+                                (sum, p) => (p.direction === "IN" ? sum + p.amountVnd : sum - p.amountVnd),
+                                0,
+                            );
+                            if (
+                                shouldTriggerZeroQuickClose(
+                                    { durationMinutes: openedMinutes, totalPaidVnd: totalPaidIn },
+                                    alertSettings,
+                                )
+                            ) {
+                                await recordFraudAlert(
+                                    tx,
+                                    {
+                                        lakeId: tenantContext.lakeId,
+                                        ticketId: session.id,
+                                        actorId: tenantContext.userId,
+                                        actorName: tenantContext.userName,
+                                        type: "ZERO_VND_QUICK_CLOSE",
+                                        severity: "YELLOW",
+                                        message: `${tenantContext.userName} đóng vé tại ${hutNamesLabel} sau ${openedMinutes} phút với số tiền thu 0đ.`,
+                                        metadata: {
+                                            sessionId: session.id,
+                                            hutNames: hutNamesLabel,
+                                            openedMinutes,
+                                            totalPaidVnd: totalPaidIn,
+                                        },
+                                    },
+                                    { bestEffort: true },
+                                );
+                            }
+                        }
 
                         // 5. Construct updated session with known relations (0 redundant round-trips)
                         const updatedSession = {
@@ -595,6 +748,29 @@ export async function PATCH(request: Request, { params }: RouteParams) {
                 return NextResponse.json(result, { status: 200 });
             } catch (txError) {
                 // Business errors — never retry
+                if (
+                    txError instanceof Error &&
+                    txError.message === "OWNER_PASSWORD_REQUIRED"
+                ) {
+                    return NextResponse.json(
+                        {
+                            error: "Vé đã mở quá 30 phút. Nhân viên cần nhập mật khẩu Chủ hồ để hủy vé.",
+                            code: "OWNER_PASSWORD_REQUIRED",
+                        },
+                        { status: 403 },
+                    );
+                }
+
+                if (
+                    txError instanceof Error &&
+                    txError.message === "OWNER_PASSWORD_INVALID"
+                ) {
+                    return NextResponse.json(
+                        { error: "Mật khẩu Chủ hồ không chính xác." },
+                        { status: 403 },
+                    );
+                }
+
                 if (
                     txError instanceof Error &&
                     txError.message === "SESSION_NOT_ACTIVE"

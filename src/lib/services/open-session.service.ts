@@ -7,6 +7,15 @@ import {
     SessionStatus,
 } from "@/generated/prisma/client";
 import { readRequestMeta, writeStaffAudit } from "@/lib/audit-log";
+import {
+    getPondAlertSettings,
+    isOutsideOperatingHours,
+    recordFraudAlert,
+} from "@/lib/fraud-alerts";
+import {
+    getOrCreateOpenShift,
+    recordShiftTransaction,
+} from "@/lib/pos/shift-ledger";
 import { prisma } from "@/lib/prisma";
 import type { TenantContext } from "@/lib/tenant";
 
@@ -309,6 +318,10 @@ export async function openSession(
                     // 5. Create FishingSession
                     const resolvedPaymentTiming =
                         input.paymentTiming || input.paymentMode || "POSTPAID";
+                    const currentOpenShift = await getOrCreateOpenShift(
+                        tx,
+                        tenantContext.lakeId,
+                    );
 
                     const session = await tx.fishingSession.create({
                         data: {
@@ -323,6 +336,7 @@ export async function openSession(
                             packagePriceVndSnapshot: pkg.priceVnd,
                             overtimeHourlyVndSnapshot: pkg.overtimeHourlyVnd,
                             paymentTiming: resolvedPaymentTiming === "PREPAID" ? "PREPAID" : "POSTPAID",
+                            openedShiftId: currentOpenShift.id,
                         },
                     });
 
@@ -471,6 +485,28 @@ export async function openSession(
                         },
                     });
 
+                    // 10b. Record ShiftTransaction (THU_VE) tied strictly to currentOpenShift.id
+                    if (paymentsToCreate.length > 0) {
+                        await tx.fishingSession.update({
+                            where: { id: session.id },
+                            data: { baseTicketPaidVnd: totalPaidVnd },
+                        });
+                        for (const p of paymentsToCreate) {
+                            await recordShiftTransaction(tx, {
+                                lakeId: tenantContext.lakeId,
+                                shiftId: currentOpenShift.id,
+                                type: "THU_VE",
+                                paymentMethod: p.method === "BANK_TRANSFER" ? "BANK_TRANSFER" : "CASH",
+                                amountVnd: p.amountVnd,
+                                sessionId: session.id,
+                                invoiceId: invoice.id,
+                                note: `Thu vé đầu ca: ${pkg.name}`,
+                                createdByUserId: tenantContext.userId,
+                                createdByName: tenantContext.userName,
+                            });
+                        }
+                    }
+
                     // 11. Audit logs — same two inserts as before, now with a compact diff.
                     const defaultPlannedEndAt = new Date(now.getTime() + pkg.durationMinutes * 60 * 1000);
                     await writeStaffAudit(tx, {
@@ -505,6 +541,35 @@ export async function openSession(
                         ip: requestMeta.ip,
                         userAgent: requestMeta.userAgent,
                     });
+
+                    // Fraud Alert #8: Opening ticket outside operating hours (YELLOW)
+                    const alertSettings = await getPondAlertSettings(tenantContext.lakeId, tx);
+                    if (isOutsideOperatingHours(now, alertSettings)) {
+                        const vnTime = new Intl.DateTimeFormat("vi-VN", {
+                            timeZone: "Asia/Ho_Chi_Minh",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        }).format(now);
+                        await recordFraudAlert(
+                            tx,
+                            {
+                                lakeId: tenantContext.lakeId,
+                                ticketId: session.id,
+                                actorId: tenantContext.userId,
+                                actorName: tenantContext.userName,
+                                type: "OFF_HOURS_OR_NEW_DEVICE",
+                                severity: "YELLOW",
+                                message: `${tenantContext.userName} mở vé ngoài khung giờ hoạt động (${vnTime}, khung giờ hồ: ${alertSettings.operatingStartHour}h–${alertSettings.operatingEndHour}h).`,
+                                metadata: {
+                                    sessionId: session.id,
+                                    openedAt: now.toISOString(),
+                                    operatingStartHour: alertSettings.operatingStartHour,
+                                    operatingEndHour: alertSettings.operatingEndHour,
+                                },
+                            },
+                            { bestEffort: true },
+                        );
+                    }
 
                     await writeStaffAudit(tx, {
                         lakeId: tenantContext.lakeId,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Role } from "@/generated/prisma/client";
+import { actionReasonSchema } from "@/lib/action-reason";
 import { AuthenticationError, ForbiddenError, requireTenantContext } from "@/lib/tenant";
 import { prisma } from "@/lib/prisma";
 import { normalizeVietnamesePhone } from "@/lib/phone";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 const schema = z.object({
     phone: z.string().trim().min(9, "Số điện thoại quá ngắn.").max(15, "Số điện thoại không hợp lệ."),
+    reason: actionReasonSchema,
 });
 
 export async function POST(request: Request) {
@@ -79,6 +81,7 @@ export async function POST(request: Request) {
                 actorRole: tenant.role,
                 before: { phone: userBefore?.phone },
                 after: { phone: normalizedPhone },
+                extra: { reason: parsed.data.reason },
                 ip: meta.ip,
                 userAgent: meta.userAgent,
             });
