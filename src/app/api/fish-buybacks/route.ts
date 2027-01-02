@@ -11,6 +11,8 @@ import {
 import { syncInvoiceTotals } from "@/lib/invoice-totals";
 import {
     calculateFishSurcharge,
+    FISH_SURCHARGE_LINE_PREFIX,
+    formatFishSurchargeLineName,
     getPondPricingSettings,
 } from "@/lib/pos/pricing-settings";
 import { recordShiftTransaction } from "@/lib/pos/shift-ledger";
@@ -47,7 +49,7 @@ const createBuybackSchema = z
     })
     .strict();
 
-export async function GET() {
+export async function GET(request: Request) {
     try {
         const tenantContext = await requireTenantContext([
             Role.OWNER,
@@ -55,9 +57,13 @@ export async function GET() {
             Role.STAFF,
         ]);
 
+        const url = new URL(request.url);
+        const sessionIdParam = url.searchParams.get("sessionId")?.trim() || null;
+
         const buybacks = await prisma.fishBuyback.findMany({
             where: {
                 lakeId: tenantContext.lakeId,
+                ...(sessionIdParam ? { sessionId: sessionIdParam } : {}),
             },
             include: {
                 fishType: {
@@ -76,9 +82,11 @@ export async function GET() {
 
         const safeBuybacks = buybacks.map((b) => ({
             id: b.id,
+            sessionId: b.sessionId,
             fishTypeId: b.fishTypeId,
             fishTypeName: b.fishType.name,
             isFishTypeDeleted: b.fishType.deletedAt !== null,
+            disposition: b.disposition === "TAKE_HOME" ? "TAKE_HOME" : "SELL_BACK",
             weight: Number(b.weight),
             pricePerKg: b.pricePerKg,
             totalVnd: b.totalVnd,
@@ -151,17 +159,23 @@ export async function POST(request: Request) {
             .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP);
         const totalVnd = totalDecimal.toNumber();
 
-        // Resolve target invoice if sessionId or invoiceId is provided
+        // Resolve target invoice & session if sessionId or invoiceId is provided
         let targetInvoiceId: string | null = null;
+        let resolvedSessionId: string | null = data.sessionId || null;
         if (data.invoiceId) {
             const inv = await prisma.invoice.findFirst({
                 where: { id: data.invoiceId, lakeId: tenantContext.lakeId },
-                select: { id: true },
+                select: { id: true, fishingSessionId: true },
             });
-            if (inv) targetInvoiceId = inv.id;
-        } else if (data.sessionId) {
+            if (inv) {
+                targetInvoiceId = inv.id;
+                if (!resolvedSessionId && inv.fishingSessionId) {
+                    resolvedSessionId = inv.fishingSessionId;
+                }
+            }
+        } else if (resolvedSessionId) {
             const inv = await prisma.invoice.findFirst({
-                where: { fishingSessionId: data.sessionId, lakeId: tenantContext.lakeId },
+                where: { fishingSessionId: resolvedSessionId, lakeId: tenantContext.lakeId },
                 select: { id: true },
             });
             if (inv) targetInvoiceId = inv.id;
@@ -176,7 +190,7 @@ export async function POST(request: Request) {
                 data: {
                     lakeId: tenantContext.lakeId,
                     fishTypeId: fishType.id,
-                    sessionId: data.sessionId || null,
+                    sessionId: resolvedSessionId,
                     weight: data.weight,
                     pricePerKg: fishType.pricePerKg,
                     totalVnd: effectiveTotalVnd,
@@ -212,7 +226,44 @@ export async function POST(request: Request) {
                 totalWeightKg: number;
             } | null = null;
 
+            // Cộng dồn thời gian thực toàn bộ cá trong vé & chạy lại công thức Phụ thu 1 lần duy nhất
+            if (resolvedSessionId) {
+                const allCatches = await tx.fishBuyback.findMany({
+                    where: { lakeId: tenantContext.lakeId, sessionId: resolvedSessionId },
+                    select: { weight: true, pricePerKg: true, totalVnd: true, disposition: true },
+                });
+                const calc = calculateFishSurcharge(
+                    allCatches.map((c) => ({
+                        weightKg: Number(c.weight),
+                        pricePerKg: c.pricePerKg,
+                        totalVnd: c.totalVnd,
+                        disposition: c.disposition === "TAKE_HOME" ? "TAKE_HOME" : "SELL_BACK",
+                    })),
+                    pricingSettings,
+                );
+                recalculatedSurcharge = {
+                    surchargeVnd: calc.surchargeVnd,
+                    explain: calc.explain,
+                    totalSellBackVnd: calc.totalSellBackVnd,
+                    totalWeightKg: calc.totalWeightKg,
+                };
+                await tx.fishingSession.updateMany({
+                    where: { id: resolvedSessionId, lakeId: tenantContext.lakeId },
+                    data: {
+                        surchargeActualVnd: calc.surchargeVnd,
+                        surchargeExplain: calc.explain,
+                    },
+                });
+            }
+
             if (targetInvoiceId) {
+                const invBefore = await tx.invoice.findFirst({
+                    where: { id: targetInvoiceId, lakeId: tenantContext.lakeId },
+                    select: { totalAmountVnd: true },
+                });
+                invoiceBeforeTotal = invBefore?.totalAmountVnd ?? null;
+
+                // 1. Dòng Chi trả khách (Payout - số âm): chỉ ghi khi khách bán lại hồ, tuyệt đối không trừ thẳng phụ thu vào giá cá
                 if (!isTakeHome && effectiveTotalVnd > 0) {
                     await tx.invoiceLine.create({
                         data: {
@@ -226,9 +277,56 @@ export async function POST(request: Request) {
                     });
                 }
 
+                // 2. Dòng Doanh thu Phụ thu có cá (Revenue - số dương): chỉ tồn tại đúng 1 dòng duy nhất cho cả vé
+                if (recalculatedSurcharge) {
+                    const existingSurchargeLines = await tx.invoiceLine.findMany({
+                        where: {
+                            invoiceId: targetInvoiceId,
+                            productId: null,
+                            fishBuybackId: null,
+                            name: { startsWith: FISH_SURCHARGE_LINE_PREFIX },
+                        },
+                        orderBy: { createdAt: "asc" },
+                        select: { id: true },
+                    });
+
+                    if (recalculatedSurcharge.surchargeVnd > 0) {
+                        const surchargeName = formatFishSurchargeLineName(recalculatedSurcharge.explain);
+                        if (existingSurchargeLines.length > 0) {
+                            await tx.invoiceLine.update({
+                                where: { id: existingSurchargeLines[0].id },
+                                data: {
+                                    name: surchargeName,
+                                    unitPrice: recalculatedSurcharge.surchargeVnd,
+                                    quantity: new Prisma.Decimal(1),
+                                    totalVnd: recalculatedSurcharge.surchargeVnd,
+                                },
+                            });
+                            if (existingSurchargeLines.length > 1) {
+                                await tx.invoiceLine.deleteMany({
+                                    where: { id: { in: existingSurchargeLines.slice(1).map((l) => l.id) } },
+                                });
+                            }
+                        } else {
+                            await tx.invoiceLine.create({
+                                data: {
+                                    invoiceId: targetInvoiceId,
+                                    name: surchargeName,
+                                    unitPrice: recalculatedSurcharge.surchargeVnd,
+                                    quantity: new Prisma.Decimal(1),
+                                    totalVnd: recalculatedSurcharge.surchargeVnd,
+                                },
+                            });
+                        }
+                    } else if (existingSurchargeLines.length > 0) {
+                        await tx.invoiceLine.deleteMany({
+                            where: { id: { in: existingSurchargeLines.map((l) => l.id) } },
+                        });
+                    }
+                }
+
                 const synced = await syncInvoiceTotals(tx, targetInvoiceId, tenantContext.lakeId);
                 invoiceAfterTotal = synced?.totalAmountVnd ?? null;
-                invoiceBeforeTotal = invoiceAfterTotal === null ? null : invoiceAfterTotal + effectiveTotalVnd;
             } else if (!isTakeHome && effectiveTotalVnd > 0) {
                 const method = (data.paymentMethod ?? "CASH") as PaymentMethod;
                 const payout = await tx.payment.create({
@@ -251,36 +349,6 @@ export async function POST(request: Request) {
                     receiptImageUrl: data.photoUrl?.trim() || null,
                     createdByUserId: tenantContext.userId,
                     createdByName: tenantContext.userName,
-                });
-            }
-
-            // Phần 3: Cộng dồn thời gian thực toàn bộ cá trong vé & chạy lại công thức Phụ thu 1 lần duy nhất
-            if (data.sessionId) {
-                const allCatches = await tx.fishBuyback.findMany({
-                    where: { lakeId: tenantContext.lakeId, sessionId: data.sessionId },
-                    select: { weight: true, pricePerKg: true, totalVnd: true, disposition: true },
-                });
-                const calc = calculateFishSurcharge(
-                    allCatches.map((c) => ({
-                        weightKg: Number(c.weight),
-                        pricePerKg: c.pricePerKg,
-                        totalVnd: c.totalVnd,
-                        disposition: c.disposition === "TAKE_HOME" ? "TAKE_HOME" : "SELL_BACK",
-                    })),
-                    pricingSettings,
-                );
-                recalculatedSurcharge = {
-                    surchargeVnd: calc.surchargeVnd,
-                    explain: calc.explain,
-                    totalSellBackVnd: calc.totalSellBackVnd,
-                    totalWeightKg: calc.totalWeightKg,
-                };
-                await tx.fishingSession.updateMany({
-                    where: { id: data.sessionId, lakeId: tenantContext.lakeId },
-                    data: {
-                        surchargeActualVnd: calc.surchargeVnd,
-                        surchargeExplain: calc.explain,
-                    },
                 });
             }
 

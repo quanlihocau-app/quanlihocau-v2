@@ -1,42 +1,34 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ModalPortal } from "@/components/ui/modal-portal";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 import {
+    buildLiveSurchargePreviewText,
     calculateFishSurcharge,
     DEFAULT_POND_PRICING_CONFIG,
+    type FishCatchItem,
     type PondPricingConfig,
 } from "@/lib/pos/surcharge-engine";
 
 function formatPrice(vnd: number): string {
-    return new Intl.NumberFormat("vi-VN").format(vnd) + "đ";
+    return new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.trunc(vnd))) + "đ";
 }
 
 function cleanWeightInput(raw: string): string {
     if (!raw) return "";
-
-    // 1. Chỉ giữ số, dấu chấm và dấu phẩy
     let cleaned = raw.replace(/[^0-9.,]/g, "");
-
-    // 2. Nếu bắt đầu bằng dấu phân tách (. hoặc ,), tự động thêm "0" ở trước: ví dụ ",5" -> "0,5"
     if (cleaned.startsWith(",") || cleaned.startsWith(".")) {
         cleaned = "0" + cleaned;
     }
-
-    // 3. Chỉ giữ dấu phân tách đầu tiên (. hoặc ,), loại bỏ các dấu chấm/phẩy dư thừa phía sau
     const firstSepIndex = cleaned.search(/[.,]/);
     if (firstSepIndex !== -1) {
         const sep = cleaned[firstSepIndex];
         const before = cleaned.slice(0, firstSepIndex);
         const after = cleaned.slice(firstSepIndex + 1).replace(/[.,]/g, "");
-        // Giới hạn tối đa 2 chữ số phần thập phân (hỗ trợ nhập 0,5 ; 3,4 ; 1,25 ; 12,50)
-        const trimmedAfter = after.slice(0, 2);
-        cleaned = before + sep + trimmedAfter;
+        cleaned = before + sep + after.slice(0, 2);
     }
-
-    // 4. Xử lý số 0 ở đầu số nguyên: "03" -> "3", "00" -> "0", nhưng giữ "0," và "0."
     if (
         cleaned.length > 1 &&
         cleaned.startsWith("0") &&
@@ -45,7 +37,6 @@ function cleanWeightInput(raw: string): string {
     ) {
         cleaned = cleaned.replace(/^0+/, "") || "0";
     }
-
     return cleaned;
 }
 
@@ -83,6 +74,7 @@ export function FishBuybackModal({
     const weight = parseWeight(weightInput);
     const [disposition, setDisposition] = useState<"SELL_BACK" | "TAKE_HOME">("SELL_BACK");
     const [pricingConfig, setPricingConfig] = useState<PondPricingConfig>(DEFAULT_POND_PRICING_CONFIG);
+    const [existingCatches, setExistingCatches] = useState<FishCatchItem[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
     const [submitSuccess, setSubmitSuccess] = useState("");
@@ -108,28 +100,78 @@ export function FishBuybackModal({
     }, [types.length]);
 
     useEffect(() => {
+        let cancelled = false;
         fetch("/api/settings/pricing", { cache: "no-store" })
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => {
-                if (d?.settings) setPricingConfig(d.settings);
+                if (!cancelled && d?.settings) setPricingConfig(d.settings);
             })
             .catch(() => {});
-    }, []);
+
+        if (sessionId) {
+            fetch(`/api/fish-buybacks?sessionId=${encodeURIComponent(sessionId)}`, {
+                cache: "no-store",
+            })
+                .then((r) => (r.ok ? r.json() : null))
+                .then(
+                    (d: {
+                        buybacks?: Array<{
+                            weight: number;
+                            pricePerKg: number;
+                            totalVnd: number;
+                            disposition?: string;
+                        }>;
+                    } | null) => {
+                        if (!cancelled && Array.isArray(d?.buybacks)) {
+                            setExistingCatches(
+                                d.buybacks.map((b) => ({
+                                    weightKg: Number(b.weight) || 0,
+                                    pricePerKg: Math.trunc(b.pricePerKg || 0),
+                                    totalVnd: Math.trunc(b.totalVnd || 0),
+                                    disposition: b.disposition === "TAKE_HOME" ? "TAKE_HOME" : "SELL_BACK",
+                                })),
+                            );
+                        }
+                    },
+                )
+                .catch(() => {});
+        }
+
+        return () => {
+            cancelled = true;
+        };
+    }, [sessionId]);
 
     const selectedType = types.find((t) => t.id === selectedTypeId);
-    const liveSurchargePreview =
-        selectedType && weight > 0
-            ? calculateFishSurcharge(
-                  [{ weightKg: weight, pricePerKg: selectedType.pricePerKg, disposition }],
-                  pricingConfig,
-              )
-            : null;
-    const totalPayout =
+
+    const currentCatchValueVnd =
         disposition === "TAKE_HOME"
             ? 0
-            : selectedType
+            : selectedType && weight > 0
             ? Math.round(weight * selectedType.pricePerKg)
             : 0;
+
+    const priorSummary = useMemo(() => {
+        if (existingCatches.length === 0) return null;
+        return calculateFishSurcharge(existingCatches, pricingConfig);
+    }, [existingCatches, pricingConfig]);
+
+    const cumulativePreview = useMemo(() => {
+        if (!selectedType || weight <= 0) return null;
+        const combined: FishCatchItem[] = [
+            ...existingCatches,
+            {
+                weightKg: weight,
+                pricePerKg: selectedType.pricePerKg,
+                totalVnd: currentCatchValueVnd,
+                disposition,
+            },
+        ];
+        const calc = calculateFishSurcharge(combined, pricingConfig);
+        const previewText = buildLiveSurchargePreviewText(calc, pricingConfig);
+        const netAfterSurcharge = calc.totalSellBackVnd - calc.surchargeVnd;
+        return { calc, previewText, netAfterSurcharge };
+    }, [selectedType, weight, existingCatches, currentCatchValueVnd, disposition, pricingConfig]);
 
     async function handleConfirm() {
         if (!selectedTypeId || !selectedType) {
@@ -170,7 +212,7 @@ export function FishBuybackModal({
             setIsSubmitting(false);
 
             if (onOptimisticBuyback && selectedType) {
-                onOptimisticBuyback(selectedType, weight, totalPayout);
+                onOptimisticBuyback(selectedType, weight, currentCatchValueVnd);
             }
 
             setTimeout(() => {
@@ -184,207 +226,252 @@ export function FishBuybackModal({
 
     return (
         <ModalPortal>
-        <div
-            className="fixed inset-0 z-150 flex items-center justify-center overflow-y-auto p-3 sm:p-4 bg-black/60 backdrop-blur-xs modal-backdrop-animate font-serif"
-            onClick={onBackdropClick}
-        >
-            <div className="relative my-auto w-full max-w-sm rounded-[28px] bg-white border border-slate-100 p-4 sm:p-5 space-y-3.5 shadow-2xl max-h-[90dvh] overflow-y-auto modal-content-animate font-serif">
-                <div className="flex items-center justify-between border-b border-[#E0E0E0] pb-2.5">
-                    <div className="flex items-center gap-2">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-xs bg-[#FBEBEB] text-[#9E2A2B] border border-[#E9B6B7]">
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v12m-3-2.818.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                            </svg>
+            <div
+                className="fixed inset-0 z-150 flex items-center justify-center overflow-y-auto p-3 sm:p-4 bg-black/60 backdrop-blur-xs modal-backdrop-animate font-sans"
+                onClick={onBackdropClick}
+            >
+                <div className="relative my-auto w-full max-w-md rounded-xl bg-white border border-[#E5E7EB] p-4 sm:p-5 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto modal-content-animate font-sans">
+                    {/* Header */}
+                    <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
+                        <div>
+                            <h3 className="text-base font-bold text-[#111827]">
+                                Cân cá &amp; Thu cá
+                            </h3>
+                            <p className="text-xs text-[#6B7280]">
+                                Tự cộng dồn cả vé · Đơn giá cố định theo cài đặt hồ
+                            </p>
                         </div>
-                        <h3 className="text-sm font-bold uppercase tracking-wider text-[#1A1A1A] font-serif">
-                            THU CÁ TỪ CẦN THỦ
-                        </h3>
-                    </div>
-                    <button
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={onClose}
-                        aria-label="Quay lại"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#CCCCCC] bg-[#F2F2F0] px-2.5 py-1.5 text-xs font-bold text-[#1A1A1A] hover:bg-[#EAEAE6] active:scale-95 transition-all cursor-pointer"
-                    >
-                        <span aria-hidden="true">←</span>
-                        <span>Quay lại</span>
-                    </button>
-                </div>
-
-                {submitError && (
-                    <div className="rounded-xs border border-[#9E2A2B]/40 bg-[#FBEBEB] p-2 text-xs text-[#9E2A2B] font-bold font-serif">
-                        {submitError}
-                    </div>
-                )}
-                {submitSuccess && (
-                    <div className="rounded-xs border border-[#2C4C3B]/40 bg-[#EAEFEA] p-2 text-xs text-[#2C4C3B] font-bold font-serif">
-                        {submitSuccess}
-                    </div>
-                )}
-
-                {/* Chọn loại cá */}
-                <div className="space-y-1.5 font-serif">
-                    <label className="text-xs font-bold text-[#1A1A1A] uppercase tracking-wide">
-                        Chọn loại cá:
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
-                        {types.map((type) => {
-                            const isSelected = selectedTypeId === type.id;
-                            return (
-                                <button
-                                    key={type.id}
-                                    type="button"
-                                    onClick={() => setSelectedTypeId(type.id)}
-                                    className={`p-2 rounded-xs border text-left text-xs transition-colors font-serif cursor-pointer ${
-                                        isSelected
-                                            ? "border-2 border-[#2C4C3B] bg-[#EAEFEA] font-bold text-[#1A1A1A]"
-                                            : "border-[#CCCCCC] bg-white text-[#1A1A1A] hover:bg-[#FAFAF7]"
-                                    }`}
-                                >
-                                    <p className="truncate font-bold">{type.name}</p>
-                                    <p className="font-serif text-[11px] text-[#2C4C3B] mt-0.5">{formatPrice(type.pricePerKg)}/kg</p>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* Nhập số kg */}
-                <div className="space-y-1.5 font-serif">
-                    <label className="text-xs font-bold text-[#1A1A1A] uppercase tracking-wide">
-                        Số lượng cá (Kg):
-                    </label>
-                    <div className="flex items-center gap-2">
                         <button
                             type="button"
-                            onClick={() => {
-                                const newW = Math.max(0.1, Math.round((weight - 0.5) * 100) / 100);
-                                const sep = weightInput.includes(".") ? "." : ",";
-                                setWeightInput(String(newW).replace(".", sep));
-                            }}
-                            className="h-10 w-10 rounded-xs border border-[#CCCCCC] bg-[#F2F2F0] font-bold text-[#1A1A1A] hover:bg-[#EAEAE6] cursor-pointer text-lg font-serif"
+                            disabled={isSubmitting}
+                            onClick={onClose}
+                            aria-label="Đóng"
+                            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F8FAF8] px-3 text-xs font-bold text-[#111827] hover:bg-[#EAEAE6] active:scale-95 transition-all cursor-pointer"
                         >
-                            -
-                        </button>
-                        <input
-                            type="text"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            value={weightInput}
-                            onFocus={(e) => {
-                                const input = e.currentTarget;
-                                setTimeout(() => {
-                                    try {
-                                        input.select();
-                                    } catch {}
-                                }, 50);
-                            }}
-                            onChange={(e) => {
-                                setWeightInput(cleanWeightInput(e.target.value));
-                            }}
-                            className="h-10 flex-1 text-center font-serif font-bold text-base text-[#1A1A1A] border border-[#CCCCCC] rounded-xs bg-white focus:outline-none focus:border-[#2C4C3B] focus:ring-1 focus:ring-[#2C4C3B]"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const newW = Math.round((weight + 0.5) * 100) / 100;
-                                const sep = weightInput.includes(".") ? "." : ",";
-                                setWeightInput(String(newW).replace(".", sep));
-                            }}
-                            className="h-10 w-10 rounded-xs border border-[#CCCCCC] bg-[#F2F2F0] font-bold text-[#1A1A1A] hover:bg-[#EAEAE6] cursor-pointer text-lg font-serif"
-                        >
-                            +
+                            ← Quay lại
                         </button>
                     </div>
-                </div>
 
-                {/* 2 nút bắt buộc chọn: Bán lại hồ / Khách mang về */}
-                <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#1A1A1A] block">
-                        Hình thức xử lý cá:
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                        <button
-                            type="button"
-                            onClick={() => setDisposition("SELL_BACK")}
-                            className={`min-h-12 rounded-lg border px-3 text-xs font-bold cursor-pointer transition-all ${
-                                disposition === "SELL_BACK"
-                                    ? "border-[#1B3B2B] bg-[#E8F0EC] text-[#1B3B2B]"
-                                    : "border-[#DDDDDD] bg-white text-[#4B5563]"
-                            }`}
-                        >
-                            Bán lại hồ
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setDisposition("TAKE_HOME")}
-                            className={`min-h-12 rounded-lg border px-3 text-xs font-bold cursor-pointer transition-all ${
-                                disposition === "TAKE_HOME"
-                                    ? "border-[#B91C1C] bg-red-50 text-[#B91C1C]"
-                                    : "border-[#DDDDDD] bg-white text-[#4B5563]"
-                            }`}
-                        >
-                            Khách mang về
-                        </button>
-                    </div>
-                    {disposition === "TAKE_HOME" && (
-                        <p className="text-[11px] font-semibold text-[#B91C1C]">
-                            Tiền thu cá = 0đ · Tự động chốt Phụ thu có cá tối đa &amp; trừ tồn kho cá dưới hồ.
-                        </p>
+                    {submitError && (
+                        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-semibold text-[#B91C1C]">
+                            {submitError}
+                        </div>
                     )}
-                </div>
+                    {submitSuccess && (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-[#15803D]">
+                            {submitSuccess}
+                        </div>
+                    )}
 
-                {/* Tạm tính tiền cá & Xem trước Phụ thu (Live Preview) */}
-                {selectedType && liveSurchargePreview && (
-                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAF8] p-3.5 space-y-2 text-sm font-sans">
+                    {/* Nếu vé đã cân cá trước đó -> hiện tóm tắt cộng dồn */}
+                    {priorSummary && priorSummary.hasFish && (
+                        <div className="rounded-lg border border-[#C7DBD0] bg-[#F3F8F5] px-3 py-2 text-xs text-[#1B3B2B] flex items-center justify-between gap-2">
+                            <span className="font-semibold">
+                                Đã cân trước đó ({existingCatches.length} lần):
+                            </span>
+                            <span className="font-bold tabular-nums">
+                                {priorSummary.totalWeightKg}kg · {formatPrice(priorSummary.totalSellBackVnd)}
+                            </span>
+                        </div>
+                    )}
+
+                    {/* Chọn loại cá (khóa đơn giá, không cho nhân viên tự sửa) */}
+                    <div className="space-y-1.5">
+                        <label className="text-xs font-bold uppercase tracking-wide text-[#374151]">
+                            Chọn loại cá (Đơn giá khóa cố định)
+                        </label>
+                        <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                            {types.map((type) => {
+                                const isSelected = selectedTypeId === type.id;
+                                return (
+                                    <button
+                                        key={type.id}
+                                        type="button"
+                                        onClick={() => setSelectedTypeId(type.id)}
+                                        className={`min-h-12 p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                                            isSelected
+                                                ? "border-2 border-[#1B3B2B] bg-[#E8F0EC] text-[#111827]"
+                                                : "border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F8FAF8]"
+                                        }`}
+                                    >
+                                        <p className="truncate text-sm font-bold">{type.name}</p>
+                                        <p className="text-xs font-semibold tabular-nums text-[#1B3B2B] mt-0.5">
+                                            {formatPrice(type.pricePerKg)}/kg
+                                        </p>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* Nhập số kg to rõ, tự nhảy thành tiền ngay bên dưới */}
+                    <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                            <span className="text-[#4B5563] font-medium">Tiền cá trả khách:</span>
-                            <span className="font-bold tabular-nums text-[#B91C1C] text-base">
-                                {totalPayout > 0 ? `−${formatPrice(totalPayout)}` : "0đ"}
-                            </span>
+                            <label className="text-xs font-bold uppercase tracking-wide text-[#374151]">
+                                Số lượng cá (Kg)
+                            </label>
+                            {selectedType && weight > 0 && (
+                                <span className="text-sm font-extrabold tabular-nums text-[#1B3B2B]">
+                                    {disposition === "TAKE_HOME"
+                                        ? "Tiền thu cá: 0đ"
+                                        : `= ${formatPrice(currentCatchValueVnd)}`}
+                                </span>
+                            )}
                         </div>
-                        <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
-                            <span className="text-[#4B5563] font-medium">Phụ thu có cá dự kiến:</span>
-                            <span className="font-bold tabular-nums text-[#1B3B2B] text-base">
-                                {formatPrice(liveSurchargePreview.surchargeVnd)}
-                            </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const newW = Math.max(0.1, Math.round((weight - 0.5) * 100) / 100);
+                                    const sep = weightInput.includes(".") ? "." : ",";
+                                    setWeightInput(String(newW).replace(".", sep));
+                                }}
+                                className="h-12 w-12 rounded-lg border border-[#D1D5DB] bg-[#F3F4F6] font-bold text-[#111827] hover:bg-[#E5E7EB] cursor-pointer text-xl"
+                            >
+                                −
+                            </button>
+                            <input
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                value={weightInput}
+                                onFocus={(e) => {
+                                    const input = e.currentTarget;
+                                    setTimeout(() => {
+                                        try {
+                                            input.select();
+                                        } catch {}
+                                    }, 50);
+                                }}
+                                onChange={(e) => setWeightInput(cleanWeightInput(e.target.value))}
+                                className="h-12 flex-1 text-center font-bold tabular-nums text-xl text-[#111827] border border-[#D1D5DB] rounded-lg bg-white focus:outline-none focus:border-[#1B3B2B] focus:ring-2 focus:ring-[#1B3B2B]/20"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const newW = Math.round((weight + 0.5) * 100) / 100;
+                                    const sep = weightInput.includes(".") ? "." : ",";
+                                    setWeightInput(String(newW).replace(".", sep));
+                                }}
+                                className="h-12 w-12 rounded-lg border border-[#D1D5DB] bg-[#F3F4F6] font-bold text-[#111827] hover:bg-[#E5E7EB] cursor-pointer text-xl"
+                            >
+                                +
+                            </button>
                         </div>
-                        {liveSurchargePreview.explain && (
-                            <p className="rounded-lg bg-[#E8F0EC] px-2.5 py-1.5 text-xs font-semibold text-[#1B3B2B]">
-                                {liveSurchargePreview.explain}
+                        {weight >= 8 && (
+                            <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900">
+                                Cá lớn ({weight}kg ≥ 8kg): Hệ thống sẽ tự động ghi nhật ký &amp; gửi cảnh báo đỏ cho Chủ hồ.
                             </p>
                         )}
                     </div>
-                )}
 
-                {/* Nút hành động */}
-                <div className="flex items-center gap-2 pt-1 font-serif">
-                    <Button
-                        type="button"
-                        size="md"
-                        variant="outline"
-                        disabled={isSubmitting}
-                        onClick={onClose}
-                        className="flex-1"
-                    >
-                        Hủy
-                    </Button>
-                    <Button
-                        type="button"
-                        size="md"
-                        variant="primary"
-                        isLoading={isSubmitting}
-                        loadingText="Đang ghi nhận…"
-                        disabled={!selectedTypeId || weight <= 0}
-                        onClick={handleConfirm}
-                        className="flex-2"
-                    >
-                        Xác nhận thu cá
-                    </Button>
+                    {/* 2 nút thẻ lớn bắt buộc chọn: Bán lại hồ / Khách mang về */}
+                    <div className="space-y-1.5">
+                        <label className="text-xs font-bold uppercase tracking-wide text-[#374151] block">
+                            Hình thức xử lý cá
+                        </label>
+                        <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setDisposition("SELL_BACK")}
+                                className={`min-h-14 rounded-xl border px-3 py-2 text-center cursor-pointer transition-all ${
+                                    disposition === "SELL_BACK"
+                                        ? "border-2 border-[#1B3B2B] bg-[#E8F0EC] text-[#1B3B2B]"
+                                        : "border-[#E5E7EB] bg-white text-[#4B5563]"
+                                }`}
+                            >
+                                <span className="block text-sm font-extrabold">Bán lại hồ</span>
+                                <span className="block text-[11px] font-medium opacity-80">
+                                    Cộng tiền cá &amp; tính phụ thu
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setDisposition("TAKE_HOME")}
+                                className={`min-h-14 rounded-xl border px-3 py-2 text-center cursor-pointer transition-all ${
+                                    disposition === "TAKE_HOME"
+                                        ? "border-2 border-[#B91C1C] bg-red-50 text-[#B91C1C]"
+                                        : "border-[#E5E7EB] bg-white text-[#4B5563]"
+                                }`}
+                            >
+                                <span className="block text-sm font-extrabold">Khách mang về</span>
+                                <span className="block text-[11px] font-medium opacity-80">
+                                    Tiền cá 0đ · Phụ thu tối đa
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Khung Xem trước Phụ thu cộng dồn (Live Preview) */}
+                    {cumulativePreview && (
+                        <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAF8] p-3.5 space-y-2 text-sm">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[#4B5563] font-medium">
+                                    Tổng tiền cá bán lại (cả vé):
+                                </span>
+                                <span className="font-bold tabular-nums text-[#15803D] text-base">
+                                    {formatPrice(cumulativePreview.calc.totalSellBackVnd)}
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
+                                <span className="text-[#4B5563] font-medium">
+                                    Phụ thu có cá (1 lần/vé):
+                                </span>
+                                <span className="font-bold tabular-nums text-[#1B3B2B] text-base">
+                                    {formatPrice(cumulativePreview.calc.surchargeVnd)}
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
+                                <span className="text-[#111827] font-bold">
+                                    {cumulativePreview.netAfterSurcharge >= 0
+                                        ? "Khách thực nhận (chưa tính nước):"
+                                        : "Khách đóng thêm (chưa tính nước):"}
+                                </span>
+                                <span
+                                    className={`font-extrabold tabular-nums text-base ${
+                                        cumulativePreview.netAfterSurcharge >= 0
+                                            ? "text-[#B91C1C]"
+                                            : "text-[#15803D]"
+                                    }`}
+                                >
+                                    {formatPrice(Math.abs(cumulativePreview.netAfterSurcharge))}
+                                </span>
+                            </div>
+                            {cumulativePreview.previewText && (
+                                <p className="rounded-lg bg-[#E8F0EC] px-3 py-2 text-xs font-semibold text-[#1B3B2B] leading-relaxed">
+                                    {cumulativePreview.previewText}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Nút hành động */}
+                    <div className="flex items-center gap-2.5 pt-1">
+                        <Button
+                            type="button"
+                            size="lg"
+                            variant="outline"
+                            disabled={isSubmitting}
+                            onClick={onClose}
+                            className="flex-1 min-h-12"
+                        >
+                            Hủy
+                        </Button>
+                        <Button
+                            type="button"
+                            size="lg"
+                            variant="primary"
+                            isLoading={isSubmitting}
+                            loadingText="Đang lưu…"
+                            disabled={!selectedTypeId || weight <= 0}
+                            onClick={handleConfirm}
+                            className="flex-2 min-h-12"
+                        >
+                            Xác nhận thu cá
+                        </Button>
+                    </div>
                 </div>
             </div>
-        </div>
         </ModalPortal>
     );
 }

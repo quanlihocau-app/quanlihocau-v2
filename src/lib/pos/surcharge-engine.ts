@@ -8,6 +8,12 @@ export type SurchargeMode = "FLAT" | "BREAK_EVEN" | "WEIGHT_THRESHOLD";
 export type ExtensionMode = "NEW_TICKET" | "MERGE_TICKET";
 export type FishDisposition = "SELL_BACK" | "TAKE_HOME";
 
+export const FISH_SURCHARGE_LINE_PREFIX = "Phụ thu có cá";
+
+export function formatFishSurchargeLineName(explain: string | null): string {
+    return explain ? `${FISH_SURCHARGE_LINE_PREFIX} (${explain})` : FISH_SURCHARGE_LINE_PREFIX;
+}
+
 export interface PondPricingConfig {
     baseTicketPriceVnd: number;
     maxFishSurchargeVnd: number;
@@ -246,4 +252,47 @@ export function calculateCheckoutSettlement(
         direction: "EVEN",
         transactionType: null,
     };
+}
+
+function formatVndFull(vnd: number): string {
+    return `${new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.trunc(vnd)))}đ`;
+}
+
+/**
+ * Tạo câu giải thích trực quan cho khung Xem trước Phụ thu (Live Preview) trên Pop-up cân cá.
+ */
+export function buildLiveSurchargePreviewText(
+    calc: SurchargeCalculationResult,
+    config: Pick<
+        PondPricingConfig,
+        "maxFishSurchargeVnd" | "surchargeMode" | "breakEvenThresholdVnd" | "weightThresholdKg"
+    >,
+): string | null {
+    if (!calc.hasFish) return null;
+    const maxSurcharge = Math.max(0, Math.trunc(config.maxFishSurchargeVnd));
+    if (maxSurcharge === 0) return "Hồ không áp dụng phụ thu có cá (0đ).";
+
+    if (calc.hasTakeHome) {
+        return `Khách mang cá về (${calc.takeHomeWeightKg}kg) → Phụ thu ${formatVndFull(calc.surchargeVnd)} (không áp dụng mốc về bờ)`;
+    }
+
+    if (config.surchargeMode === "BREAK_EVEN") {
+        const breakEven = Math.max(0, Math.trunc(config.breakEvenThresholdVnd));
+        if (calc.surchargeVnd === 0) {
+            return `Tổng cá: ${formatVndFull(calc.totalSellBackVnd)} → Miễn phụ thu 0đ (Bảo vệ mốc về bờ ${formatK(breakEven)})`;
+        }
+        if (calc.surchargeVnd < maxSurcharge) {
+            return `Tổng cá: ${formatVndFull(calc.totalSellBackVnd)} → Phụ thu giảm còn ${formatVndFull(calc.surchargeVnd)} (Bảo vệ mốc về bờ ${formatK(breakEven)})`;
+        }
+        return `Tổng cá: ${formatVndFull(calc.totalSellBackVnd)} → Thu đủ phụ thu ${formatVndFull(calc.surchargeVnd)} (chạm trần ${formatK(maxSurcharge)})`;
+    }
+
+    if (config.surchargeMode === "WEIGHT_THRESHOLD") {
+        const limit = Math.max(0, Number(config.weightThresholdKg) || 0);
+        return calc.surchargeVnd > 0
+            ? `Tổng ${calc.totalWeightKg}kg > ${limit}kg → Thu đủ phụ thu ${formatVndFull(calc.surchargeVnd)}`
+            : `Tổng ${calc.totalWeightKg}kg ≤ ${limit}kg → Miễn phụ thu 0đ`;
+    }
+
+    return `Thu thẳng khi có cá → Phụ thu ${formatVndFull(calc.surchargeVnd)}`;
 }
