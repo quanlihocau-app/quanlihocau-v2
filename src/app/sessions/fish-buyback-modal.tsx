@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LiveCameraCapture } from "@/components/ui/live-camera-capture";
 import { ModalPortal } from "@/components/ui/modal-portal";
 import { useModalDismiss } from "@/hooks/use-modal-dismiss";
 import {
@@ -83,7 +82,6 @@ export function FishBuybackModal({
     const [weightInput, setWeightInput] = useState("1");
     const weight = parseWeight(weightInput);
     const [disposition, setDisposition] = useState<"SELL_BACK" | "TAKE_HOME">("SELL_BACK");
-    const [photoUrl, setPhotoUrl] = useState<string | null>(null);
     const [pricingConfig, setPricingConfig] = useState<PondPricingConfig>(DEFAULT_POND_PRICING_CONFIG);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
@@ -132,7 +130,6 @@ export function FishBuybackModal({
             : selectedType
             ? Math.round(weight * selectedType.pricePerKg)
             : 0;
-    const requiresLivePhoto = weight >= 5;
 
     async function handleConfirm() {
         if (!selectedTypeId || !selectedType) {
@@ -141,10 +138,6 @@ export function FishBuybackModal({
         }
         if (weight <= 0) {
             setSubmitError("Số kg cá phải lớn hơn 0.");
-            return;
-        }
-        if (requiresLivePhoto && !photoUrl) {
-            setSubmitError("Cá từ 5kg trở lên bắt buộc chụp ảnh trực tiếp từ Camera.");
             return;
         }
 
@@ -160,7 +153,6 @@ export function FishBuybackModal({
                     fishTypeId: selectedTypeId,
                     weight,
                     disposition,
-                    photoUrl: photoUrl || null,
                     sessionId: sessionId || undefined,
                     invoiceId: invoiceId || undefined,
                 }),
@@ -342,16 +334,6 @@ export function FishBuybackModal({
                         </p>
                     )}
                 </div>
-
-                {requiresLivePhoto && (
-                    <LiveCameraCapture
-                        label="Ảnh cân cá (>= 5kg bắt buộc chụp trực tiếp)"
-                        required
-                        value={photoUrl}
-                        onChange={setPhotoUrl}
-                        disabled={isSubmitting}
-                    />
-                )}
 
                 {/* Tạm tính tiền cá & Xem trước Phụ thu (Live Preview) */}
                 {selectedType && liveSurchargePreview && (

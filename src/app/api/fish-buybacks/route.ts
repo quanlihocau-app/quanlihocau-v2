@@ -127,14 +127,6 @@ export async function POST(request: Request) {
 
         const data = parsed.data;
 
-        // Phần 7: Cá từ 5kg trở lên bắt buộc chụp ảnh trực tiếp từ Camera
-        if (data.weight >= 5 && (!data.photoUrl || !data.photoUrl.trim())) {
-            return NextResponse.json(
-                { error: "Cá từ 5kg trở lên bắt buộc chụp ảnh trực tiếp từ Camera." },
-                { status: 400 },
-            );
-        }
-
         // Verify fishType belongs to current lake and is active
         const fishType = await prisma.fishType.findFirst({
             where: {

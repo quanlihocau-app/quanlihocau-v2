@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MobileAppHeader } from "@/components/layout/mobile-app-header";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
-import { LiveCameraCapture } from "@/components/ui/live-camera-capture";
 import { ModalPortal } from "@/components/ui/modal-portal";
 import { ReasonConfirmModal } from "@/components/ui/reason-confirm-modal";
 import {
@@ -180,7 +179,6 @@ export function BlindCloseClient() {
     const [pettyAmountInput, setPettyAmountInput] = useState("");
     const [pettyCategory, setPettyCategory] = useState<PettyCashCategory>("ICE_SUPPLIES");
     const [pettyReasonInput, setPettyReasonInput] = useState("");
-    const [pettyPhotoUrl, setPettyPhotoUrl] = useState<string | null>(null);
     const [pettyError, setPettyError] = useState<string | null>(null);
 
     // Confirmation popup before submit
@@ -336,13 +334,12 @@ export function BlindCloseClient() {
                 category: pettyCategory,
                 paymentMethod: "CASH",
                 reason: pettyReasonInput.trim(),
-                receiptImageUrl: pettyPhotoUrl,
-                hasReceiptImage: Boolean(pettyPhotoUrl),
+                receiptImageUrl: null,
+                hasReceiptImage: false,
             },
         ]);
         setPettyAmountInput("");
         setPettyReasonInput("");
-        setPettyPhotoUrl(null);
     }
 
     async function handleConfirmSubmit() {
@@ -787,7 +784,7 @@ export function BlindCloseClient() {
                                             Chi vặt tại hồ bằng tiền mặt (nếu có)
                                         </h3>
                                         <p className="text-sm text-[#4B5563]">
-                                            Mua đá/vật tư, nhập nước/mồi, nhân viên ứng lương hoặc chi khác. Chụp ảnh trực tiếp từ Camera.
+                                            Mua đá/vật tư, nhập nước/mồi, nhân viên ứng lương hoặc chi khác.
                                         </p>
                                     </div>
 
@@ -823,12 +820,6 @@ export function BlindCloseClient() {
                                                 className="h-14 rounded-lg border border-[#E5E7EB] bg-white px-4 text-base text-[#111827]"
                                             />
                                         </div>
-
-                                        <LiveCameraCapture
-                                            label="Ảnh hóa đơn chi vặt (chụp trực tiếp)"
-                                            value={pettyPhotoUrl}
-                                            onChange={setPettyPhotoUrl}
-                                        />
 
                                         <button
                                             type="button"

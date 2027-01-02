@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LiveCameraCapture } from "@/components/ui/live-camera-capture";
 import { ModalPortal } from "@/components/ui/modal-portal";
 import {
     PETTY_CASH_CATEGORY_LABELS,
@@ -29,7 +28,6 @@ export function QuickPettyCashModal({
     const [staffUserId, setStaffUserId] = useState("");
     const [staffList, setStaffList] = useState<StaffOption[]>([]);
     const [reason, setReason] = useState("");
-    const [receiptImageUrl, setReceiptImageUrl] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -69,10 +67,6 @@ export function QuickPettyCashModal({
             setError("Vui lòng nhập lý do chi vặt (ít nhất 3 ký tự).");
             return;
         }
-        if (!receiptImageUrl) {
-            setError("Bắt buộc chụp ảnh hóa đơn trực tiếp từ Camera.");
-            return;
-        }
 
         setSubmitting(true);
         try {
@@ -85,7 +79,6 @@ export function QuickPettyCashModal({
                     category,
                     staffUserId: category === "STAFF_ADVANCE" ? staffUserId : null,
                     reason: reason.trim(),
-                    receiptImageUrl,
                 }),
             });
             const json = await res.json();
@@ -95,7 +88,6 @@ export function QuickPettyCashModal({
             }
             setAmountInput("");
             setReason("");
-            setReceiptImageUrl(null);
             setStaffUserId("");
             onSuccess?.();
             onClose();
@@ -229,14 +221,6 @@ export function QuickPettyCashModal({
                                 className="h-12 w-full rounded-lg border border-[#E5E7EB] bg-white px-4 text-sm text-[#111827]"
                             />
                         </div>
-
-                        <LiveCameraCapture
-                            label="Chụp ảnh hóa đơn chi vặt"
-                            required
-                            value={receiptImageUrl}
-                            onChange={setReceiptImageUrl}
-                            disabled={submitting}
-                        />
 
                         {error && (
                             <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-[#B91C1C]">
